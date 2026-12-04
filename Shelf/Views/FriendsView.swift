@@ -23,7 +23,7 @@ private enum FriendsTab: CaseIterable {
 struct FriendsView: View {
     let userID: String
     let isOwner: Bool
-    let flow: ProfileFlow
+    let flow: ShelfFlow
     @State private var tab = FriendsTab.friends
     @State private var incomingCount: Int?
     @State private var changingRequest = false
@@ -57,7 +57,7 @@ struct FriendsView: View {
                 }.padding(.vertical, 10).disabled(changingRequest)
             }
 
-            FriendsListContent(userID: userID, isOwner: isOwner, tab: tab, flow: flow,
+            FriendsListContent(userID: userID, isOwner: isOwner, tab: tab, flow: flow, app: flow.app,
                                incomingCount: $incomingCount, changingRequest: $changingRequest)
                 .id(tab)
         }
@@ -71,16 +71,21 @@ private struct FriendsListContent: View {
     let userID: String
     let isOwner: Bool
     let tab: FriendsTab
-    let flow: ProfileFlow
+    let flow: ShelfFlow
+    /// Observed so the list reloads after a request is answered from the person's profile.
+    @ObservedObject var app: AppModel
     @Binding var incomingCount: Int?
     @Binding var changingRequest: Bool
     @State private var contacts: [ProfileContact] = []
     @State private var total: Int?
-    @State private var offset = 0
+    @State private var nextCursor: String?
+    @State private var requestCursor: String?
     @State private var revision = 0
     @State private var loading = false
     @State private var loadFailed = false
+    @State private var hidden = false
     @State private var actionError: String?
+    @State private var removing: ProfileContact?
 
     private var list: FriendsList {
         switch tab {
@@ -92,13 +97,16 @@ private struct FriendsListContent: View {
 
     var body: some View {
         Group {
-            if total == 0 && !loadFailed && actionError == nil {
+            if hidden {
+                Text("Список друзей скрыт настройками приватности").font(.footnote).foregroundStyle(ProfileColor.muted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if contacts.isEmpty && !loading && !loadFailed && actionError == nil && (total == 0 || nextCursor == nil) {
                 emptyState
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if let actionError { notice(actionError) }
-                        if isOwner, let total, total > 0 {
+                        if isOwner, let total = total ?? (contacts.isEmpty ? nil : contacts.count), total > 0 {
                             HStack(spacing: 8) {
                                 Text(tab.heading).font(.subheadline.weight(.semibold))
                                 Text(String(total)).font(.footnote).foregroundStyle(ProfileColor.muted)
@@ -113,9 +121,9 @@ private struct FriendsListContent: View {
                                     "Не удалось загрузить список заявок. Попробуйте позже", retry: true)
                         } else if loading {
                             ProgressView().frame(maxWidth: .infinity).padding()
-                        } else if let total, contacts.count < total {
+                        } else if let nextCursor {
                             Button {
-                                offset = contacts.count
+                                requestCursor = nextCursor
                                 revision += 1
                             } label: {
                                 Text("Показать ещё").font(.footnote.weight(.semibold))
@@ -131,24 +139,43 @@ private struct FriendsListContent: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: revision) { await load() }
+        .task(id: "\(revision)|\(app.dataVersion)") { await load() }
+        .alert("Удалить \(removing?.name ?? "") из друзей?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+            Button("Удалить", role: .destructive) {
+                if let contact = removing {
+                    changingRequest = true
+                    Task { await perform(.removeFriend, id: contact.id) }
+                }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { Text("Материалы с доступом «Только друзья» станут вам недоступны.") }
     }
 
     private var requestFill: Color { Color(red: 0.97, green: 0.78, blue: 0.68) }
 
     private func row(_ contact: ProfileContact, index: Int) -> some View {
         HStack(alignment: tab == .friends ? .center : .top, spacing: 12) {
-            Text(String(contact.name.prefix(1))).font(.headline.weight(.medium))
+            let avatar = Text(String(contact.name.prefix(1))).font(.headline.weight(.medium))
                 .frame(width: 40, height: 40)
                 .background(ProfileColor.initials[index % ProfileColor.initials.count], in: Circle())
-                .accessibilityHidden(true)
+            if tab == .friends {
+                avatar.accessibilityHidden(true)
+            } else {
+                // Requests: the name and the avatar open the person's profile (#18682, 3.5).
+                Button { flow.openProfile(id: contact.id) } label: { avatar }
+                    .accessibilityHidden(true)
+            }
             if tab == .friends {
                 Text(contact.name).font(.subheadline.weight(.medium))
                 Spacer()
                 if isOwner { Image(systemName: "chevron.right").font(.footnote).foregroundStyle(ProfileColor.muted) }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(contact.name).font(.subheadline.weight(.medium))
+                    Button { flow.openProfile(id: contact.id) } label: {
+                        Text(contact.name).font(.subheadline.weight(.medium)).frame(minHeight: 24).contentShape(Rectangle())
+                    }
+                    .accessibilityHint("Открыть профиль")
+                    .accessibilityIdentifier("friends.request." + contact.id)
                     if tab == .outgoing {
                         Text("Ожидает ответа").font(.caption).foregroundStyle(ProfileColor.muted)
                         requestButton("Отменить заявку", action: .cancelRequest, id: contact.id)
@@ -165,6 +192,22 @@ private struct FriendsListContent: View {
         .padding(.vertical, tab == .friends ? 9 : 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(ContactLink(enabled: tab == .friends, open: { flow.openProfile(id: contact.id) }))
+        .contextMenu {
+            if isOwner && tab == .friends {
+                Button("Удалить из друзей", systemImage: "person.badge.minus", role: .destructive) { removing = contact }
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if isOwner && tab == .friends {
+                Menu {
+                    Button("Удалить из друзей", systemImage: "person.badge.minus", role: .destructive) { removing = contact }
+                } label: {
+                    Image(systemName: "ellipsis").foregroundStyle(ProfileColor.muted).frame(width: 40, height: 40)
+                }
+                .padding(.trailing, 18)
+                .accessibilityLabel("Действия: " + contact.name).accessibilityIdentifier("friends.menu." + contact.id)
+            }
+        }
     }
 
     private func requestButton(_ title: String, action: ProfileAction, id: String, filled: Bool = false) -> some View {
@@ -222,19 +265,22 @@ private struct FriendsListContent: View {
     @MainActor private func load() async {
         loading = true
         loadFailed = false
-        let pageSize = isOwner ? 9 : 20
+        let cursor = requestCursor
         do {
-            let page = try await flow.profiles.friendsPage(list, offset: offset, limit: offset == 0 ? max(pageSize, contacts.count) : pageSize)
+            let page = try await flow.profiles.friendsPage(list, cursor: cursor)
             try Task.checkCancellation()
-            if offset == 0 {
+            if cursor == nil {
                 contacts = page.contacts
             } else {
                 let existing = Set(contacts.map(\.id))
                 contacts.append(contentsOf: page.contacts.filter { !existing.contains($0.id) })
             }
-            total = page.total
+            if cursor == nil || page.total != nil { total = page.total }
+            nextCursor = page.nextCursor
             if let count = page.incomingCount { incomingCount = count }
-            offset = 0
+            requestCursor = nil
+        } catch ProfileError.sectionHidden {
+            hidden = true
         } catch {
             guard !Task.isCancelled else { return }
             loadFailed = true
@@ -248,15 +294,16 @@ private struct FriendsListContent: View {
         do {
             _ = try await flow.profiles.perform(action, for: id)
             contacts.removeAll { $0.id == id }
-            total = max(0, (total ?? 1) - 1)
+            total = total.map { max(0, $0 - 1) }
             if tab == .incoming { incomingCount = total }
+            flow.app.dataChanged()
         } catch FriendshipError.noLongerCurrent {
             actionError = "Заявка больше не актуальна"
         } catch {
             actionError = action.failureMessage
             return
         }
-        offset = 0
+        requestCursor = nil
         revision += 1
     }
 }

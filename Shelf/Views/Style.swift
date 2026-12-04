@@ -83,6 +83,7 @@ struct AccountField: View {
     var secret = false
     var email = false
     var neutralBorder = false
+    var error: String? = nil
     let id: String
     @State private var revealed = false
     @Environment(\.shelfUnit) private var u
@@ -121,8 +122,12 @@ struct AccountField: View {
             .background(Palette.field, in: RoundedRectangle(cornerRadius: 10*u))
             .overlay {
                 RoundedRectangle(cornerRadius: 10*u)
-                    .strokeBorder(focused ? Palette.accent : (neutralBorder ? Color(.systemGray5) : Palette.border),
-                                  lineWidth: focused ? 1.4 : 1).allowsHitTesting(false)
+                    .strokeBorder(error != nil ? Palette.rust : focused ? Palette.accent : (neutralBorder ? Color(.systemGray5) : Palette.border),
+                                  lineWidth: focused || error != nil ? 1.4 : 1).allowsHitTesting(false)
+            }
+            if let error {
+                Text(error).font(.system(size: 12.5*u)).foregroundStyle(Palette.rust)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier(id + ".error")
             }
         }
     }

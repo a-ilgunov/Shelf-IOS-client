@@ -5,4 +5,19 @@
         <key>CFBundleURLName</key><string>ru.shelf.ios.mail</string>
         <key>CFBundleURLSchemes</key><array><string>shelf</string></array>
     </dict></array>
+    <!-- YES: offline test data, works without Xcode and without servers. NO: real servers below.
+         A launch argument wins over this value: -ShelfMocks NO / -ShelfMocks YES. -->
+    <key>ShelfMocks</key><false/>
+    <!-- Nginx gateway; every public route is under /api/v1. Override with -ShelfAPIBaseURL <url>. -->
+    <key>ShelfAPIBaseURL</key><string>http://localhost:8080/api/v1</string>
+    <!-- Optional per-service URLs for local runs without the gateway, e.g. http://localhost:8081. -->
+    <key>ShelfUserServiceURL</key><string></string>
+    <key>ShelfCatalogServiceURL</key><string></string>
+    <key>ShelfCommunityServiceURL</key><string></string>
+    <key>ShelfCollectionServiceURL</key><string></string>
+    <!-- NO: Collection Service answers with the agreed test responses inside the app. -->
+    <key>ShelfCollectionServiceReady</key><false/>
+    <key>NSAppTransportSecurity</key><dict>
+        <key>NSAllowsLocalNetworking</key><true/>
+    </dict>
 </dict></plist>

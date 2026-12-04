@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct MailView: View {
-    let page: AuthPage
-    let flow: ProfileFlow
+    let page: ShelfPage
+    let flow: ShelfFlow
     @State private var deadline = Date().addingTimeInterval(3600)
 
     var body: some View {

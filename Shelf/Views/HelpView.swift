@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct HelpView: View {
-    let page: AuthPage
-    let flow: ProfileFlow
+    let page: ShelfPage
+    let flow: ShelfFlow
     let fromFAQ: Bool
     @State private var email = ""
     @State private var password = ""
