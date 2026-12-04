@@ -3,10 +3,18 @@ import SwiftUI
 // A nil ID loads the signed-in user. Other profiles are loaded by their stable ID.
 struct ProfilePage: View {
     var userID: String?
-    let flow: ProfileFlow
+    let flow: ShelfFlow
+    @ObservedObject private var app: AppModel
     @State private var profile: UserProfile?
     @State private var loadError: String?
+    @State private var notFound = false
     @State private var attempt = 0
+
+    init(userID: String? = nil, flow: ShelfFlow) {
+        self.userID = userID
+        self.flow = flow
+        _app = ObservedObject(wrappedValue: flow.app)
+    }
 
     var body: some View {
         Group {
@@ -16,6 +24,13 @@ struct ProfilePage: View {
                 } else {
                     GuestProfileView(profile: profile, flow: flow) { self.profile = $0 }
                 }
+            } else if notFound {
+                VStack(alignment: .leading) {
+                    ScreenHeader(backTitle: "Назад", title: "Профиль") { flow.back() }
+                    StateMessage(icon: "person.crop.circle.badge.questionmark", text: "Профиль не найден",
+                                 action: ("Назад", flow.back))
+                    Spacer()
+                }.padding(.horizontal, 20)
             } else if let loadError {
                 VStack(spacing: 16) {
                     Text(loadError).multilineTextAlignment(.center)
@@ -28,23 +43,18 @@ struct ProfilePage: View {
                 ProgressView("Загрузка профиля")
             }
         }
-        .task(id: attempt) {
+        .task(id: "\(attempt)|\(app.userID ?? "-")|\(app.dataVersion)") {
             loadError = nil
             do {
-                let loaded: UserProfile
-                if let userID {
-                    loaded = try await flow.profiles.profile(id: userID)
-                } else {
-                    loaded = try await flow.profiles.myProfile()
-                    try Task.checkCancellation()
-                    flow.ownerID = loaded.id
-                }
+                let loaded = try await app.loadProfile(id: userID)
                 try Task.checkCancellation()
                 profile = loaded
+            } catch ProfileError.notFound {
+                notFound = true
             } catch {
-                guard !Task.isCancelled else { return }
-                profile = nil
-                loadError = error.localizedDescription
+                guard !Task.isCancelled, profile == nil else { return }
+                loadError = (error as? APIError)?.isTransport == true
+                    ? "Нет соединения с сервером. Попробуйте позже" : "Не удалось загрузить профиль. Попробуйте позже"
             }
         }
     }
@@ -52,29 +62,17 @@ struct ProfilePage: View {
 
 struct GuestProfileView: View {
     let profile: UserProfile
-    let flow: ProfileFlow
+    let flow: ShelfFlow
     let onUpdate: (UserProfile) -> Void
     @State private var confirmingBlock = false
+    @State private var confirmingRemoval = false
     @State private var pendingAction: ProfileAction?
     @State private var actionError: String?
 
     var body: some View {
         ProfileView(profile: profile, isOwner: false, flow: flow) {
-            VStack(spacing: 7) {
-                if let friendshipButton {
-                    Button {
-                        send(friendshipButton.action)
-                    } label: {
-                        Label {
-                            Text(friendshipButton.title)
-                        } icon: {
-                            Image(systemName: friendshipButton.icon).foregroundStyle(Palette.accent)
-                        }
-                            .frame(maxWidth: .infinity, minHeight: 47)
-                            .background(profile.relationship == .friends ? ProfileColor.peach : Color(red: 0.97, green: 0.78, blue: 0.68), in: RoundedRectangle(cornerRadius: 13))
-                    }
-                    .accessibilityIdentifier("profile.friendRequest")
-                }
+            VStack(spacing: 8) {
+                friendshipButtons
                 Button { flow.selectTab(.messages) } label: {
                     Label {
                         Text("Сообщение")
@@ -85,6 +83,7 @@ struct GuestProfileView: View {
                         .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(ProfileColor.line) }
                 }.disabled(profile.relationship == .blocked)
                 Button {
+                    guard flow.app.isSignedIn else { flow.requireLogin(); return }
                     if profile.relationship == .blocked { send(.unblock) }
                     else { confirmingBlock = true }
                 } label: {
@@ -92,7 +91,7 @@ struct GuestProfileView: View {
                         .font(.caption2).foregroundStyle(ProfileColor.muted).frame(minHeight: 34)
                 }
                 if pendingAction != nil { ProgressView() }
-                if let actionError { Text(actionError).font(.footnote) }
+                if let actionError { Text(actionError).font(.footnote).foregroundStyle(Palette.rust) }
             }
             .disabled(pendingAction != nil)
             .font(.subheadline.weight(.semibold)).buttonStyle(.plain).padding(.bottom, 10)
@@ -101,15 +100,51 @@ struct GuestProfileView: View {
             Button("Заблокировать", role: .destructive) { send(.block) }
             Button("Отмена", role: .cancel) {}
         } message: { Text("Отправка сообщений и заявок в друзья будет недоступна.") }
+        .alert("Удалить \(profile.name) из друзей?", isPresented: $confirmingRemoval) {
+            Button("Удалить", role: .destructive) { send(.removeFriend) }
+            Button("Отмена", role: .cancel) {}
+        } message: { Text("Материалы с доступом «Только друзья» станут вам недоступны.") }
     }
 
-    private var friendshipButton: (title: String, icon: String, action: ProfileAction)? {
+    private static let requestFill = Color(red: 0.97, green: 0.78, blue: 0.68)
+
+    @ViewBuilder private var friendshipButtons: some View {
         switch profile.relationship {
-        case .friends: ("Удалить из друзей", "person.badge.minus", .removeFriend)
-        case .incoming: ("Принять заявку", "person.badge.plus", .acceptRequest)
-        case .requested: ("Отменить заявку", "person.badge.minus", .cancelRequest)
-        case .none: ("Добавить в друзья", "person.badge.plus", .requestFriendship)
-        case .blocked: nil
+        case .none:
+            wideButton("Добавить в друзья", icon: "person.badge.plus", fill: Self.requestFill) { send(.requestFriendship) }
+                .accessibilityIdentifier("profile.friendRequest")
+        case .requested:
+            Label("Заявка отправлена", systemImage: "clock").foregroundStyle(ProfileColor.muted)
+                .frame(maxWidth: .infinity, minHeight: 47)
+                .background(Color(red: 0.95, green: 0.93, blue: 0.91), in: RoundedRectangle(cornerRadius: 13))
+                .accessibilityIdentifier("profile.requestSent")
+            wideButton("Отменить заявку", fill: ProfileColor.peach) { send(.cancelRequest) }
+                .accessibilityIdentifier("profile.friendRequest")
+        case .incoming:
+            wideButton("Принять заявку", icon: "person.badge.plus", fill: Self.requestFill) { send(.acceptRequest) }
+                .accessibilityIdentifier("profile.friendRequest")
+            wideButton("Отклонить заявку", fill: ProfileColor.peach) { send(.declineRequest) }
+                .accessibilityIdentifier("profile.declineRequest")
+        case .friends:
+            wideButton("Удалить из друзей", icon: "person.badge.minus", fill: ProfileColor.peach) { confirmingRemoval = true }
+                .accessibilityIdentifier("profile.friendRequest")
+        case .blocked:
+            EmptyView()
+        }
+    }
+
+    private func wideButton(_ title: String, icon: String? = nil, fill: Color, action: @escaping () -> Void) -> some View {
+        Button {
+            guard flow.app.isSignedIn else { flow.requireLogin(); return }
+            action()
+        } label: {
+            Label {
+                Text(title)
+            } icon: {
+                if let icon { Image(systemName: icon).foregroundStyle(Palette.accent) }
+            }
+            .frame(maxWidth: .infinity, minHeight: 47)
+            .background(fill, in: RoundedRectangle(cornerRadius: 13))
         }
     }
 
@@ -121,10 +156,13 @@ struct GuestProfileView: View {
             defer { pendingAction = nil }
             do {
                 let updated = try await flow.profiles.perform(action, for: profile.id)
-                onUpdate(updated)
+                onUpdate(try await flow.app.loadProfile(id: updated.id))
+                flow.app.dataChanged()
             } catch FriendshipError.noLongerCurrent {
                 actionError = "Заявка больше не актуальна"
-                if let updated = try? await flow.profiles.profile(id: profile.id) { onUpdate(updated) }
+                if let updated = try? await flow.app.loadProfile(id: profile.id) { onUpdate(updated) }
+            } catch FriendshipError.blocked {
+                actionError = "Взаимодействие с этим пользователем недоступно"
             } catch {
                 actionError = action.failureMessage
             }

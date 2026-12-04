@@ -6,7 +6,7 @@ final class ShelfFlowTests: XCTestCase {
     override func setUp() {
         super.setUp()
         continueAfterFailure = false
-        app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU"]
+        app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "-ShelfMocks", "YES"]
         app.launch()
     }
 
@@ -29,7 +29,7 @@ final class ShelfFlowTests: XCTestCase {
 
     func testTabsAndEmptyMockLogin() {
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 4))
-        for (tab, title) in [("TabFeed", "Экран каталога"), ("TabSearch", "Экран поиска"), ("TabMessages", "Экран сообщений")] {
+        for (tab, title) in [("TabFeed", "Каталог"), ("TabSearch", "Введите имя пользователя для поиска"), ("TabMessages", "Экран сообщений")] {
             tap("tab." + tab)
             see(title)
         }
@@ -77,6 +77,7 @@ final class ShelfFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["Сообщение"].isEnabled)
         tap("Разблокировать")
         tap("profile.friendRequest")
+        see("Заявка отправлена")
         XCTAssertTrue(app.buttons["profile.friendRequest"].label.contains("Отменить"))
         tap("Назад")
         tap("profile.friend.masha")
@@ -84,6 +85,8 @@ final class ShelfFlowTests: XCTestCase {
         see("У вас в друзьях")
         XCTAssertEqual(app.buttons["profile.friendRequest"].label, "Удалить из друзей")
         tap("profile.friendRequest")
+        app.alerts.buttons["Удалить"].tap()
+        XCTAssertTrue(app.buttons["profile.friendRequest"].waitForExistence(timeout: 4))
         XCTAssertEqual(app.buttons["profile.friendRequest"].label, "Добавить в друзья")
         XCTAssertFalse(app.staticTexts["У вас в друзьях"].exists)
         tap("Назад")
@@ -100,13 +103,9 @@ final class ShelfFlowTests: XCTestCase {
         see("Вход")
         tap("Зарегистрироваться")
         tap("Зарегистрироваться")
-        see("Проверьте почту")
-        capture("05-mail")
-        tap("Открыть письмо с подтверждением")
-        see("Электронная почта подтверждена!")
-        capture("07-verified")
-        tap("Вход")
-        see("Вход")
+        // MVP: the account is ready right away (no confirmation email), so registration signs in.
+        see("Ваш профиль")
+        capture("05-registered")
     }
 
     func testRecoveryAndFAQ() {

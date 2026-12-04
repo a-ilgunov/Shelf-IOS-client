@@ -1,25 +1,27 @@
 import SwiftUI
 
+/// A user's collections (L02). Visitors see only the collections their access allows, without
+/// visibility labels; the owner can create a collection and sees each level.
 struct CollectionsView: View {
     let userID: String
     let isOwner: Bool
-    let flow: ProfileFlow
+    let flow: ShelfFlow
+    @ObservedObject private var app: AppModel
 
     private enum LoadState { case loading, ready, denied, failed }
     @State private var state = LoadState.loading
     @State private var items: [ProfileCollection] = []
     @State private var total: Int?
-    @State private var nextOffset: Int?
-    @State private var requestOffset = 0
-    @State private var revision = 0
+    @State private var nextCursor: String?
+    @State private var loadingMore = false
+    @State private var moreFailed = false
 
-    private static let dateFormat: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "ru_RU")
-        formatter.timeZone = .gmt
-        formatter.dateFormat = "d MMMM yyyy"
-        return formatter
-    }()
+    init(userID: String, isOwner: Bool, flow: ShelfFlow) {
+        self.userID = userID
+        self.isOwner = isOwner
+        self.flow = flow
+        _app = ObservedObject(wrappedValue: flow.app)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -42,7 +44,8 @@ struct CollectionsView: View {
                                 .padding(.vertical, 18)
                         }
                         ForEach(items) { collection in
-                            collectionRow(collection)
+                            Button { flow.show(.collection(id: collection.id)) } label: { collectionRow(collection) }
+                                .buttonStyle(.plain).accessibilityIdentifier("collections.row." + collection.name)
                             Rectangle().fill(ProfileColor.line).frame(height: 0.8)
                         }
                         switch state {
@@ -52,7 +55,7 @@ struct CollectionsView: View {
                             notice("Список коллекций недоступен")
                         case .failed:
                             notice("Не удалось загрузить данные. Попробуйте позже")
-                            Button("Повторить") { request(from: requestOffset) }
+                            Button("Повторить") { Task { await load() } }
                                 .foregroundStyle(Palette.accent).frame(maxWidth: .infinity, minHeight: 44)
                         case .ready:
                             if items.isEmpty {
@@ -60,21 +63,22 @@ struct CollectionsView: View {
                                     .font(.subheadline).foregroundStyle(ProfileColor.muted)
                                     .frame(maxWidth: .infinity).padding(.top, area.size.height * 0.24)
                             }
-                            if let nextOffset {
-                                Button { request(from: nextOffset) } label: {
-                                    Text("Показать ещё").font(.footnote.weight(.semibold))
-                                        .frame(maxWidth: .infinity, minHeight: 34)
-                                        .background(Color(red: 0.97, green: 0.78, blue: 0.68),
-                                                    in: RoundedRectangle(cornerRadius: 12))
-                                }.padding(.vertical, 12)
+                            if moreFailed {
+                                notice("Не удалось загрузить коллекции")
+                                Button("Повторить") { Task { await loadMore() } }
+                                    .foregroundStyle(Palette.accent).frame(maxWidth: .infinity, minHeight: 44)
+                            } else if nextCursor != nil {
+                                ShowMoreButton(loading: loadingMore) { Task { await loadMore() } }.padding(.vertical, 12)
                             }
                             if isOwner {
-                                Button(action: {}) {
+                                Button { flow.show(.createCollection(objectID: nil)) } label: {
                                     Label("Создать коллекцию", systemImage: "plus")
                                         .font(.footnote.weight(.medium)).foregroundStyle(Palette.accent)
                                         .padding(.horizontal, 18).frame(minHeight: 40)
                                         .background(ProfileColor.peach, in: Capsule())
-                                }.frame(maxWidth: .infinity).padding(.vertical, 20)
+                                }
+                                .frame(maxWidth: .infinity).padding(.vertical, 20)
+                                .accessibilityIdentifier("collections.create")
                             }
                         }
                     }
@@ -86,7 +90,7 @@ struct CollectionsView: View {
         .padding(.horizontal, 20).frame(maxWidth: 580).frame(maxWidth: .infinity)
         .foregroundStyle(Palette.ink).buttonStyle(.plain)
         .background(ProfileColor.background.ignoresSafeArea())
-        .task(id: revision) { await load() }
+        .task(id: "\(userID)|\(app.userID ?? "-")|\(app.dataVersion)") { await load() }
     }
 
     private func collectionRow(_ collection: ProfileCollection) -> some View {
@@ -95,17 +99,17 @@ struct CollectionsView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(collection.name).font(.subheadline.weight(.medium))
                     Spacer(minLength: 0)
-                    if isOwner {
-                        Text(collection.visibility.rawValue).font(.caption2).foregroundStyle(ProfileColor.muted)
+                    if isOwner, let visibility = collection.visibility {
+                        Text(visibility.title).font(.caption2).foregroundStyle(ProfileColor.muted)
                     }
                 }
-                Text(Self.dateFormat.string(from: collection.date)).font(.caption).foregroundStyle(ProfileColor.muted)
+                Text(Format.date.string(from: collection.date)).font(.caption).foregroundStyle(ProfileColor.muted)
             }
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                 .foregroundStyle(ProfileColor.muted).accessibilityHidden(true)
         }
         .padding(.vertical, 12).padding(.trailing, 4)
-        .frame(minHeight: 62).accessibilityElement(children: .combine)
+        .frame(minHeight: 62).contentShape(Rectangle()).accessibilityElement(children: .combine)
     }
 
     private func notice(_ text: String) -> some View {
@@ -116,36 +120,38 @@ struct CollectionsView: View {
             .padding(.vertical, 12)
     }
 
-    private func request(from offset: Int) {
-        requestOffset = offset
-        state = .loading
-        revision += 1
-    }
-
-    @MainActor private func load() async {
-        let offset = requestOffset
-        state = .loading
+    private func load() async {
+        if items.isEmpty { state = .loading }
         do {
-            let page = try await flow.profiles.collectionsPage(userID: userID, offset: offset, limit: 20)
+            let page = try await app.collections.collections(ownerID: userID, cursor: nil, limit: 20)
             try Task.checkCancellation()
-            if offset == 0 {
-                items = page.items
-            } else {
-                let existingIDs = Set(items.map(\.id))
-                items.append(contentsOf: page.items.filter { !existingIDs.contains($0.id) })
-            }
+            items = page.items
             total = page.total
-            nextOffset = page.nextOffset
-            requestOffset = 0
+            nextCursor = page.nextCursor
+            moreFailed = false
             state = .ready
-        } catch CollectionListError.accessDenied {
-            guard !Task.isCancelled else { return }
+        } catch let error as APIError where error.status == 403 || error.status == 404 {
             items = []
             total = nil
-            nextOffset = nil
+            nextCursor = nil
             state = .denied
         } catch {
             if !Task.isCancelled { state = .failed }
+        }
+    }
+
+    private func loadMore() async {
+        guard let cursor = nextCursor, !loadingMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        do {
+            let page = try await app.collections.collections(ownerID: userID, cursor: cursor, limit: 20)
+            let known = Set(items.map(\.id))
+            items += page.items.filter { !known.contains($0.id) }
+            nextCursor = page.nextCursor
+            moreFailed = false
+        } catch {
+            moreFailed = true
         }
     }
 }

@@ -1,0 +1,121 @@
+import Combine
+import Foundation
+
+struct Notice: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+    var isError = false
+}
+
+/// Services shared by all tabs. With `ShelfMocks` everything runs on test data; otherwise User, Catalog
+/// and Community go to the configured servers and Collection uses its agreed test responses until
+/// `ShelfCollectionServiceReady` is turned on.
+@MainActor
+final class AppModel: ObservableObject {
+    let config: AppConfig
+    let session: SessionStore
+    let auth: AuthService
+    let profiles: ProfileService
+    let catalog: CatalogService
+    let collections: CollectionService
+    @Published private(set) var notice: Notice?
+    /// Bumped after collection, status or rating changes so that open pages reload their data.
+    @Published private(set) var dataVersion = 0
+    private(set) var collectionStub: CollectionBackendStub?
+    private var sessionObserver: Any?
+
+    var userID: String? { session.userID }
+    var isSignedIn: Bool { session.session != nil }
+
+    init(config: AppConfig = .load()) {
+        self.config = config
+        let mocks = config.useMocks
+        let session = SessionStore(refreshBaseURL: mocks ? nil : config.baseURL(for: .user), keychain: mocks ? nil : Keychain(service: "ru.shelf.ios.session"))
+        self.session = session
+        let users = APIClient(baseURL: config.baseURL(for: .user), sessionStore: session)
+        let communities = APIClient(baseURL: config.baseURL(for: .community), sessionStore: session)
+
+        let catalog: CatalogService = mocks ? MockCatalogService()
+            : RemoteCatalogService(client: APIClient(baseURL: config.baseURL(for: .catalog), sessionStore: session))
+        let profiles: ProfileService = mocks ? MockProfileService(session: session)
+            : RemoteProfileService(users: users, communities: communities, session: session)
+        self.catalog = catalog
+        self.profiles = profiles
+        auth = mocks ? MockAuthService(session: session) : RemoteAuthService(client: users, session: session)
+
+        let configuration = URLSessionConfiguration.default
+        if !config.collectionServiceReady {
+            let stub = Self.makeCollectionStub(mocks: mocks, catalog: catalog, profiles: profiles)
+            CollectionBackendStub.shared = stub
+            collectionStub = stub
+            configuration.protocolClasses = [CollectionStubProtocol.self]
+            (catalog as? MockCatalogService)?.storedRatings = { [weak stub] in stub?.ratings(of: $0) ?? [] }
+        }
+        let collectionClient = APIClient(baseURL: config.baseURL(for: .collection), sessionStore: session,
+                                         configuration: configuration)
+        collections = RemoteCollectionService(client: collectionClient, catalog: catalog)
+        sessionObserver = session.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+    }
+
+    func dataChanged() { dataVersion += 1 }
+
+    func notify(_ text: String, error: Bool = false) {
+        let notice = Notice(text: text, isError: error)
+        self.notice = notice
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if self.notice == notice { self.notice = nil }
+        }
+    }
+
+    /// Profile with its collection section, which comes from Collection Service.
+    func loadProfile(id: String?) async throws -> UserProfile {
+        let profile: UserProfile
+        if let id { profile = try await profiles.profile(id: id) } else { profile = try await profiles.myProfile() }
+        guard !profile.isPrivate else { return profile }
+        let page = try? await collections.collections(ownerID: profile.id, cursor: nil, limit: 2)
+        return UserProfile(id: profile.id, name: profile.name, avatarURL: profile.avatarURL, bio: profile.bio,
+                           isPrivate: profile.isPrivate, friends: profile.friends, communities: profile.communities,
+                           collections: page.map { ProfileSection<ProfileCollection>(total: $0.total ?? $0.items.count, preview: $0.items) },
+                           relationship: profile.relationship)
+    }
+
+    private static func makeCollectionStub(mocks: Bool, catalog: CatalogService, profiles: ProfileService) -> CollectionBackendStub {
+        var names: [String: String] = [:]
+        // Short caches: the stub checks access per collection and reads one card per item, which the real
+        // service does in batches (access-check, objects/resolve).
+        var relations: [String: (ViewerRelation, Date)] = [:]
+        var objects: [String: (CatalogObject?, Date)] = [:]
+        let environment = CollectionBackendStub.Environment(
+            relation: { viewer, owner in
+                let key = (viewer ?? "-") + "|" + owner
+                if !mocks, let (relation, time) = relations[key], Date().timeIntervalSince(time) < 20 { return relation }
+                let relation = try await profiles.relation(to: owner)
+                relations[key] = (relation, Date())
+                return relation
+            },
+            object: { id in
+                if !mocks, let (object, time) = objects[id], Date().timeIntervalSince(time) < 60 { return object }
+                let object: CatalogObject?
+                do { object = try await catalog.object(id: id) } catch CatalogError.objectNotFound { object = nil }
+                objects[id] = (object, Date())
+                return object
+            },
+            categories: { try await catalog.categories() },
+            seed: { owner, viewer in
+                if mocks { return MockCollections.offlineSeed(owner: owner) }
+                if owner == viewer { return [] }
+                let objects = (try? await catalog.objects(query: nil, categoryID: nil, from: nil, limit: 20).items) ?? []
+                return MockCollections.qaSet(objects: objects.map(\.id))
+            },
+            ownerName: { owner in
+                if let name = names[owner] { return name }
+                let name = try? await profiles.profile(id: owner).name
+                names[owner] = name
+                return name
+            })
+        let storeURL = mocks ? nil : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("collection-test-backend.json")
+        return CollectionBackendStub(environment: environment, storeURL: storeURL)
+    }
+}

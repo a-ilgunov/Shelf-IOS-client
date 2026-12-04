@@ -16,7 +16,7 @@ enum ProfileColor {
 struct ProfileView<Actions: View>: View {
     let profile: UserProfile
     let isOwner: Bool
-    let flow: ProfileFlow
+    let flow: ShelfFlow
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
@@ -26,53 +26,11 @@ struct ProfileView<Actions: View>: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header
                     actions()
-                    Button {
-                        flow.show(.friends(userID: profile.id, isOwner: isOwner))
-                    } label: {
-                        sectionHeading("Друзья", count: profile.friends.total)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: 5),
-                              alignment: .leading, spacing: 8) {
-                        ForEach(Array(profile.friends.preview.enumerated()), id: \.element.id) { index, friend in
-                            Button {
-                                flow.openProfile(id: friend.id)
-                            } label: {
-                                VStack(spacing: 6) {
-                                    initial(friend.name, index: index)
-                                    Text(friend.name).font(.caption2).foregroundStyle(ProfileColor.muted)
-                                }
-                                .frame(width: 44)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(friend.name)
-                            .accessibilityIdentifier("profile.friend." + friend.id)
-                        }
-                    }
-                    divider
-                    Button {
-                        flow.show(.communities(userID: profile.id, isOwner: isOwner))
-                    } label: {
-                        sectionHeading("Сообщества", count: profile.communities.total)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(Array(profile.communities.preview.enumerated()), id: \.element.id) { index, community in
-                            CommunityRow(community: community, index: index)
-                        }
-                    }
-                    divider
-                    Button {
-                        flow.show(.collections(userID: profile.id, isOwner: isOwner))
-                    } label: {
-                        sectionHeading("Коллекции", count: profile.collections.total)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(profile.collections.preview) { collection in
-                            collectionCard(collection)
-                        }
+                    if profile.isPrivate {
+                        Text("Этот профиль является приватным").font(.footnote).foregroundStyle(ProfileColor.muted)
+                            .padding(.top, 4).accessibilityIdentifier("profile.private")
+                    } else {
+                        sections
                     }
                 }
                 .padding(.horizontal, 20).padding(.bottom, 24)
@@ -82,6 +40,74 @@ struct ProfileView<Actions: View>: View {
         }
         .foregroundStyle(Palette.ink)
         .background(ProfileColor.background.ignoresSafeArea())
+    }
+
+    @ViewBuilder private var sections: some View {
+        Button {
+            flow.show(.friends(userID: profile.id, isOwner: isOwner))
+        } label: {
+            sectionHeading("Друзья", count: profile.friends?.total)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(profile.friends == nil)
+        if let friends = profile.friends {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: 5),
+                      alignment: .leading, spacing: 8) {
+                ForEach(Array(friends.preview.enumerated()), id: \.element.id) { index, friend in
+                    Button {
+                        flow.openProfile(id: friend.id)
+                    } label: {
+                        VStack(spacing: 6) {
+                            initial(friend.name, index: index)
+                            Text(friend.name).font(.caption2).foregroundStyle(ProfileColor.muted).lineLimit(1)
+                        }
+                        .frame(width: 52)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(friend.name)
+                    .accessibilityIdentifier("profile.friend." + friend.id)
+                }
+            }
+        } else {
+            hiddenNote("Список друзей скрыт настройками приватности")
+        }
+        divider
+        Button {
+            flow.show(.communities(userID: profile.id, isOwner: isOwner))
+        } label: {
+            sectionHeading("Сообщества", count: profile.communities?.total)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        if let communities = profile.communities {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(Array(communities.preview.enumerated()), id: \.element.id) { index, community in
+                    CommunityRow(community: community, index: index)
+                }
+            }
+        } else {
+            hiddenNote("Список сообществ пока недоступен")
+        }
+        divider
+        Button {
+            flow.show(.collections(userID: profile.id, isOwner: isOwner))
+        } label: {
+            sectionHeading("Коллекции", count: profile.collections?.total)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(profile.collections == nil)
+        if let collections = profile.collections {
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(collections.preview) { collection in
+                    Button { flow.show(.collection(id: collection.id)) } label: { collectionCard(collection) }
+                        .buttonStyle(.plain).accessibilityIdentifier("profile.collection." + collection.name)
+                }
+            }
+        } else {
+            hiddenNote("Список коллекций недоступен")
+        }
+    }
+
+    private func hiddenNote(_ text: String) -> some View {
+        Text(text).font(.footnote).foregroundStyle(ProfileColor.muted).padding(.vertical, 4)
     }
 
     private var topBar: some View {
@@ -98,7 +124,7 @@ struct ProfileView<Actions: View>: View {
             if isOwner {
                 Menu {
                     Button("Выйти", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive,
-                           action: flow.login).accessibilityIdentifier("logout")
+                           action: flow.signOut).accessibilityIdentifier("logout")
                 } label: {
                     Image(systemName: "line.3.horizontal")
                         .frame(width: 38, height: 38)
@@ -138,10 +164,10 @@ struct ProfileView<Actions: View>: View {
         }.padding(.bottom, isOwner ? 25 : 14)
     }
 
-    private func sectionHeading(_ title: String, count: Int) -> some View {
+    private func sectionHeading(_ title: String, count: Int?) -> some View {
         HStack(spacing: 7) {
             Text(title).font(.headline)
-            Text(String(count)).font(.subheadline).foregroundStyle(ProfileColor.muted)
+            if let count { Text(String(count)).font(.subheadline).foregroundStyle(ProfileColor.muted) }
             Spacer()
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                 .foregroundStyle(ProfileColor.muted).padding(.trailing, 6).accessibilityHidden(true)
@@ -164,8 +190,8 @@ struct ProfileView<Actions: View>: View {
     private func collectionCard(_ collection: ProfileCollection) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(collection.name).font(.subheadline.weight(.semibold))
-            if isOwner {
-                Label(collection.visibility.rawValue, systemImage: collection.visibility.symbol)
+            if isOwner, let visibility = collection.visibility {
+                Label(visibility.title, systemImage: visibility.symbol)
                     .font(.caption2).foregroundStyle(ProfileColor.muted)
             }
         }
