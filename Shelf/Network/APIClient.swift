@@ -134,12 +134,12 @@ final class APIClient {
         let (data, response) = try await transfer(urlRequest(for: request))
         guard (200..<300).contains(response.statusCode) else {
             let error = Self.error(from: data, status: response.statusCode)
-            if response.statusCode == 401, request.auth != .none, sessionStore.session != nil {
-                if error.code == "UNAUTHORIZED", !retried, (try? await sessionStore.refresh()) != nil {
-                    return try await perform(request, retried: true)
-                }
-                sessionStore.end()
+            if response.statusCode == 401, error.code == "UNAUTHORIZED", request.auth != .none, !retried,
+               sessionStore.session != nil, (try? await sessionStore.refresh()) != nil {
+                return try await perform(request, retried: true)
             }
+            // The session ends only when User Service rejects the refresh token (inside `refresh()`). A service that
+            // refuses a freshly renewed token has a problem of its own, and the user stays signed in.
             throw error
         }
         return data

@@ -65,11 +65,14 @@ protocol SubmissionService: AnyObject {
     /// Throws `APIError` 403 `FORBIDDEN` for anyone but a platform administrator.
     func queue(status: SubmissionStatus, cursor: String?) async throws -> SubmissionsPage
     func decide(_ id: String, _ decision: SubmissionDecision) async throws -> DecisionResult
+    /// A submission from the last loaded queue: Moderation has no endpoint for a single one.
+    func queueItem(_ id: String) -> CatalogSubmission?
 }
 
 final class RemoteSubmissionService: SubmissionService {
     private let catalog: APIClient
     private let moderation: APIClient
+    private var queued: [String: CatalogSubmission] = [:]
 
     init(catalog: APIClient, moderation: APIClient) {
         self.catalog = catalog
@@ -133,8 +136,12 @@ final class RemoteSubmissionService: SubmissionService {
         var query = [URLQueryItem(name: "status", value: status.rawValue), .init(name: "limit", value: "20")]
         if let cursor { query.append(.init(name: "cursor", value: cursor)) }
         let list: ListDTO = try await moderation.send(APIRequest("GET", "moderation/catalog-submissions", query: query, auth: .required))
-        return SubmissionsPage(items: list.items.map(\.model), nextCursor: list.nextCursor)
+        let items = list.items.map(\.model)
+        for item in items { queued[item.id] = item }
+        return SubmissionsPage(items: items, nextCursor: list.nextCursor)
     }
+
+    func queueItem(_ id: String) -> CatalogSubmission? { queued[id] }
 
     /// A02 `POST /moderation/catalog-submissions/{id}/decision`. Moderation answers 202 while Catalog is still
     /// applying the decision; repeating the same decision is safe and returns the result.
@@ -180,7 +187,7 @@ final class MockSubmissionService: SubmissionService {
             CatalogSubmission(id: "s1", title: "Задача трёх тел", description: "Научная фантастика Лю Цысиня.", categoryID: "1",
                               status: .pending, createdAt: now.addingTimeInterval(-3_600), authorID: "anna"),
             CatalogSubmission(id: "s2", title: "Унесённые призраками", categoryID: "3", status: .approved,
-                              createdAt: now.addingTimeInterval(-86_400 * 3), authorID: "anna", resultObjectID: "1"),
+                              createdAt: now.addingTimeInterval(-86_400 * 3), authorID: "anna", resultObjectID: "28"),
             CatalogSubmission(id: "s3", title: "Моя фигурка", proposedCategoryName: "Коллекционные фигурки", status: .rejected,
                               createdAt: now.addingTimeInterval(-86_400 * 5), authorID: "anna",
                               rejectionReason: "Недостаточно сведений об объекте: добавьте производителя и год выпуска."),
@@ -234,8 +241,11 @@ final class MockSubmissionService: SubmissionService {
         guard try viewer() == "anna" else {
             throw APIError(status: 403, code: "FORBIDDEN", message: "Недостаточно прав")
         }
-        return SubmissionsPage(items: items.filter { $0.status == status }, nextCursor: nil)
+        // The queue shows the earliest submissions first.
+        return SubmissionsPage(items: items.filter { $0.status == status }.sorted { $0.createdAt < $1.createdAt }, nextCursor: nil)
     }
+
+    func queueItem(_ id: String) -> CatalogSubmission? { items.first { $0.id == id } }
 
     func decide(_ id: String, _ decision: SubmissionDecision) async throws -> DecisionResult {
         guard try viewer() == "anna" else { throw APIError(status: 403, code: "FORBIDDEN", message: "Недостаточно прав") }
@@ -245,10 +255,15 @@ final class MockSubmissionService: SubmissionService {
         switch decision {
         case let .approve(categoryID, name):
             if items[index].status == .rejected { throw APIError(status: 409, code: "DECISION_CONFLICT", message: "Для заявки уже сохранено другое решение") }
+            let item = items[index]
+            if item.status == .approved { return DecisionResult(status: .approved, objectID: item.resultObjectID) }
+            // A new section is not added to the offline catalog: the object goes to the first section there.
+            let section = categoryID ?? (name == nil && item.proposedCategoryName == nil ? item.categoryID : nil) ?? "1"
+            let objectID = (catalog as? MockCatalogService)?.addApproved(title: item.title, description: item.description,
+                                                                          categoryID: section)
             items[index].status = .approved
-            items[index].resultObjectID = items[index].resultObjectID ?? "1"
-            return DecisionResult(status: .approved, objectID: items[index].resultObjectID,
-                                  categoryID: categoryID ?? (name == nil ? items[index].categoryID : "new"))
+            items[index].resultObjectID = objectID
+            return DecisionResult(status: .approved, objectID: objectID, categoryID: section)
         case let .reject(reason):
             if items[index].status == .approved { throw APIError(status: 409, code: "DECISION_CONFLICT", message: "Для заявки уже сохранено другое решение") }
             guard !reason.trimmed.isEmpty else {

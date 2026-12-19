@@ -118,6 +118,11 @@ enum ShelfPage: Equatable {
     case manageCommunity(id: String)
     case post(id: String)
     case createPost(communityID: String, communityName: String)
+    case suggestObject
+    case mySubmissions
+    case submission(id: String)
+    case adminPanel
+    case adminSubmission(id: String)
 
     /// Name of the page in the back link of the next page.
     var backTitle: String {
@@ -133,6 +138,9 @@ enum ShelfPage: Equatable {
         case .feed: "Лента"
         case .community, .manageCommunity: "К сообществу"
         case .post: "К публикации"
+        case .mySubmissions: "Мои заявки"
+        case .adminPanel: "Заявки"
+        case .adminSubmission(let id): "Заявка № " + id
         case .faq: "FAQ"
         default: "Назад"
         }
@@ -351,6 +359,11 @@ private struct ShelfPageView: View {
             case .manageCommunity(let id): CommunityFormView(communityID: id, flow: flow)
             case .post(let id): PostView(postID: id, flow: flow)
             case .createPost(let id, let name): PostFormView(communityID: id, communityName: name, flow: flow)
+            case .suggestObject: SuggestObjectView(flow: flow)
+            case .mySubmissions: MySubmissionsView(flow: flow)
+            case .submission(let id): SubmissionView(submissionID: id, flow: flow)
+            case .adminPanel: AdminPanelView(flow: flow)
+            case .adminSubmission(let id): AdminSubmissionView(submissionID: id, flow: flow)
             }
         }
         .foregroundStyle(Palette.ink)

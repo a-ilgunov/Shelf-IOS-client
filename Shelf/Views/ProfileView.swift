@@ -32,6 +32,7 @@ struct ProfileView<Actions: View>: View {
                     } else {
                         sections
                     }
+                    if isOwner { AdminEntry(flow: flow) }
                 }
                 .padding(.horizontal, 20).padding(.bottom, 24)
                 .frame(maxWidth: 580).frame(maxWidth: .infinity)
