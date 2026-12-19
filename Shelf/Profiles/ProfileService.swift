@@ -50,19 +50,9 @@ struct CollectionsPage {
     let nextCursor: String?
 }
 
-struct Community: Identifiable, Hashable {
-    let id: String
-    let name: String
-    var memberCount: Int? = nil
-}
-
-struct CommunitiesPage {
-    let items: [Community]
-    let nextCursor: String?
-}
-
 struct ProfileSection<Item> {
-    let total: Int
+    /// Nil when the list has no total, like `GET /users/{id}/communities`.
+    var total: Int?
     let preview: [Item]
 }
 
@@ -135,9 +125,6 @@ protocol ProfileService: AnyObject {
     func friendsPage(_ list: FriendsList, cursor: String?) async throws -> FriendsPage
     func perform(_ action: ProfileAction, for id: String) async throws -> UserProfile
     func searchUsers(_ query: String, cursor: String?) async throws -> UsersPage
-    func communitiesPage(userID: String, cursor: String?) async throws -> CommunitiesPage
-    func searchCommunities(_ query: String, cursor: String?) async throws -> CommunitiesPage
-    func createCommunity(name: String) async throws
     /// How the signed-in viewer relates to a profile; used by collection access checks.
     func relation(to ownerID: String) async throws -> ViewerRelation
 }

@@ -1,18 +1,16 @@
 import Foundation
 
-/// Profiles, user search, friendship and blocking through User Service; community lists through Community Service.
+/// Profiles, user search, friendship and blocking through User Service.
 @MainActor
 final class RemoteProfileService: ProfileService {
     private let users: APIClient
-    private let communities: APIClient
     private let session: SessionStore
     /// Pending request IDs by the other participant, filled whenever request lists are read.
     private var incomingRequests: [String: String] = [:]
     private var outgoingRequests: [String: String] = [:]
 
-    init(users: APIClient, communities: APIClient, session: SessionStore) {
+    init(users: APIClient, session: SessionStore) {
         self.users = users
-        self.communities = communities
         self.session = session
     }
 
@@ -52,12 +50,6 @@ final class RemoteProfileService: ProfileService {
         let user: UserPreviewDTO
     }
 
-    struct CommunityPreviewDTO: Decodable {
-        let id: String
-        let name: String
-        let memberCount: Int?
-        var community: Community { Community(id: id, name: name, memberCount: memberCount) }
-    }
 
     // MARK: Profiles
 
@@ -239,22 +231,4 @@ final class RemoteProfileService: ProfileService {
         return UsersPage(users: page.items.map(\.contact), nextCursor: page.nextCursor)
     }
 
-    // MARK: Communities
-
-    /// `GET /users/{id}/communities` (O08) is in the contract but not in Community Service yet.
-    func communitiesPage(userID: String, cursor: String?) async throws -> CommunitiesPage {
-        throw ProfileError.unavailable
-    }
-
-    func searchCommunities(_ query: String, cursor: String?) async throws -> CommunitiesPage {
-        var items = [URLQueryItem(name: "q", value: query), .init(name: "limit", value: "20")]
-        if let cursor { items.append(.init(name: "cursor", value: cursor)) }
-        let page: ListDTO<CommunityPreviewDTO> = try await communities.send(APIRequest("GET", "communities", query: items))
-        return CommunitiesPage(items: page.items.map(\.community), nextCursor: page.nextCursor)
-    }
-
-    func createCommunity(name: String) async throws {
-        struct Body: Encodable { let name: String }
-        try await communities.send(APIRequest("POST", "communities", auth: .required).json(Body(name: name)))
-    }
 }

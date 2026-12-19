@@ -28,7 +28,7 @@ final class UserServiceIntegrationTests: XCTestCase {
         let auth = RemoteAuthService(client: client, session: session)
         let name = prefix + String(Int(Date().timeIntervalSince1970 * 1000) % 100_000_000)
         try await auth.register(email: name + "@polka.test", username: name, password: "Polka2026Test", confirmation: "Polka2026Test")
-        return Account(session: session, auth: auth, profiles: RemoteProfileService(users: client, communities: client, session: session), name: name)
+        return Account(session: session, auth: auth, profiles: RemoteProfileService(users: client, session: session), name: name)
     }
 
     func testRegistrationLoginAndValidation() async throws {

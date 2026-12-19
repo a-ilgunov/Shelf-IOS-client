@@ -73,7 +73,8 @@ private struct ShelfTabController: UIViewControllerRepresentable {
             .sink { _ in MainActor.assumeIsolated { flows[.profile]?.sessionChanged() } }
         ShelfFlow.linkHandler = { [weak tabs] url in
             if url.host == "mail" { flows[.profile]?.openMailLink(url); return }
-            // Direct links open in the visible tab: shelf://object/{id}, shelf://collection/{id}, shelf://user/{id}.
+            // Direct links open in the visible tab: shelf://object/{id}, shelf://collection/{id}, shelf://user/{id},
+            // shelf://community/{id}, shelf://post/{id}.
             let parts = url.pathComponents.filter { $0 != "/" }
             guard let id = parts.first else { return }
             let page: ShelfPage
@@ -81,6 +82,8 @@ private struct ShelfTabController: UIViewControllerRepresentable {
             case "object": page = .object(id: id)
             case "collection": page = .collection(id: id)
             case "user": page = .guestProfile(id: id)
+            case "community": page = .community(id: id)
+            case "post": page = .post(id: id)
             default: return
             }
             let index = tabs?.selectedIndex ?? 0
@@ -109,6 +112,12 @@ enum ShelfPage: Equatable {
     case collectionAccess(id: String)
     case addObjects(collectionID: String)
     case search
+    case feed
+    case community(id: String)
+    case createCommunity
+    case manageCommunity(id: String)
+    case post(id: String)
+    case createPost(communityID: String, communityName: String)
 
     /// Name of the page in the back link of the next page.
     var backTitle: String {
@@ -121,6 +130,9 @@ enum ShelfPage: Equatable {
         case .profile, .guestProfile: "Профиль"
         case .friends: "Друзья"
         case .communities: "Сообщества"
+        case .feed: "Лента"
+        case .community, .manageCommunity: "К сообществу"
+        case .post: "К публикации"
         case .faq: "FAQ"
         default: "Назад"
         }
@@ -170,7 +182,7 @@ final class ShelfFlow: NSObject, ObservableObject, UIGestureRecognizerDelegate {
 
     private var rootPage: ShelfPage {
         switch tab {
-        case .catalog: .catalog
+        case .catalog: .feed
         case .search: .search
         default: app.isSignedIn ? .profile : .login
         }
@@ -333,6 +345,12 @@ private struct ShelfPageView: View {
             case .collectionAccess(let id): CollectionAccessView(collectionID: id, flow: flow)
             case .addObjects(let id): AddObjectsView(collectionID: id, flow: flow)
             case .search: SearchView(flow: flow)
+            case .feed: FeedView(flow: flow)
+            case .community(let id): CommunityView(communityID: id, flow: flow)
+            case .createCommunity: CommunityFormView(communityID: nil, flow: flow)
+            case .manageCommunity(let id): CommunityFormView(communityID: id, flow: flow)
+            case .post(let id): PostView(postID: id, flow: flow)
+            case .createPost(let id, let name): PostFormView(communityID: id, communityName: name, flow: flow)
             }
         }
         .foregroundStyle(Palette.ink)

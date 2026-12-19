@@ -122,7 +122,7 @@ final class ServiceDecodingTests: XCTestCase {
     private func signedInProfiles() -> RemoteProfileService {
         session.start(accessToken: "a", refreshToken: "r", expiresIn: 3600, userID: "me-id", remember: false)
         let users = client("https://users.test")
-        return RemoteProfileService(users: users, communities: client(), session: session)
+        return RemoteProfileService(users: users, session: session)
     }
 
     func testPrivateProfileHidesSections() async throws {
@@ -173,5 +173,39 @@ final class ServiceDecodingTests: XCTestCase {
         let query = FixtureProtocol.requests.last?.url?.query ?? ""
         XCTAssertTrue(query.contains("q=an") && query.contains("cursor=c1"), query)
         XCTAssertNil(FixtureProtocol.requests.last?.value(forHTTPHeaderField: "Authorization"), "search is public")
+    }
+
+    // MARK: Community
+
+    func testCommunityPostsCommentsAndUserCommunities() async throws {
+        let post = #"{"id":"5b0c8a3e-0000-4000-8000-000000000001","community_id":"c1","author_id":"u1","author":{"id":"u1","username":"masha","avatar_url":null},"text":"Привет","image_url":"https://s3.test/p.png","catalog_object":{"id":7,"title":"Дюна","category_id":1,"image_url":null,"rating_summary":{"average":8.5,"count":2}},"created_at":"2026-12-11T10:15:30.123456Z","comment_count":3}"#
+        FixtureProtocol.routes["GET /api/v1/feed"] = (200, #"{"items":["# + post + #"],"next_cursor":"n1"}"#)
+        FixtureProtocol.routes["POST /api/v1/communities/c1/posts"] = (201, post)
+        FixtureProtocol.routes["GET /api/v1/posts/p1/comments"] = (200, #"{"items":[{"id":"k1","post_id":"p1","author_id":"u2","text":"Да","created_at":"2026-12-11T10:16:00Z"}],"next_cursor":null}"#)
+        FixtureProtocol.routes["GET /api/v1/users/u2"] = (200, #"{"id":"u2","username":"ilya","is_private":false}"#)
+        FixtureProtocol.routes["GET /api/v1/users/u1/communities"] = (200, #"{"items":[{"id":"c1","name":"Книги","image_url":null,"member_count":4,"visibility":"public","my_membership":"owner"}],"next_cursor":null}"#)
+        session.start(accessToken: "a", refreshToken: "r", expiresIn: 3600, userID: "u1", remember: false)
+        let communities = RemoteCommunityService(client: client(), users: client())
+
+        let feed = try await communities.feed(cursor: nil)
+        XCTAssertEqual(feed.nextCursor, "n1")
+        let first = try XCTUnwrap(feed.items.first)
+        XCTAssertEqual(first.author.name, "masha")
+        XCTAssertEqual(first.object?.id, "7")
+        XCTAssertEqual(first.object?.ratingAverage, 8.5)
+        XCTAssertEqual(first.commentCount, 3)
+
+        _ = try await communities.createPost(communityID: "c1", NewPost(text: "Привет", image: UploadFile(fileName: "p.png", mimeType: "image/png", data: Data([1, 2])), objectID: "7"), idempotencyKey: "key-1")
+        let upload = try XCTUnwrap(FixtureProtocol.requests.last { $0.httpMethod == "POST" })
+        XCTAssertEqual(upload.value(forHTTPHeaderField: "Idempotency-Key"), "key-1")
+        XCTAssertTrue(upload.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
+
+        let comments = try await communities.comments(postID: "p1", cursor: nil)
+        XCTAssertEqual(comments.items.first?.author.name, "ilya", "comment authors are resolved through User Service")
+
+        let mine = try await communities.userCommunities(userID: "u1", cursor: nil, limit: 2)
+        XCTAssertEqual(mine.items.first?.isOwner, true)
+        XCTAssertEqual(mine.items.first?.memberCount, 4)
+        XCTAssertTrue(FixtureProtocol.requests.contains { $0.url?.query?.contains("limit=2") == true })
     }
 }

@@ -37,47 +37,6 @@ final class MockProfileService: ProfileService {
 
     init(session: SessionStore) { self.session = session }
 
-    private static let subscriptions = [
-        "Мир книгоманов", "Фильмы Нолана", "Аниме и саундтреки", "Винил и кассеты",
-        "Манга и комиксы", "Настольные игры", "Ретро-игры и эмуляция", "Саундтреки и джаз",
-        "Сериалы и дорамы", "Фигурки и статуэтки", "Артбуки и концепт-арт", "Аудиокниги и подкасты",
-        "Джаз и акустическая музыка", "Искусство и арт-принты", "Классическое кино",
-        "Коллекционные виниловые коробки", "Кофейные книги и журналы", "Лайт-новеллы и ранобэ",
-        "Мерч и коллекционные вещи", "Поэзия и литературные журналы", "Фотокниги",
-        "Художественные альбомы", "Экспериментальное кино", "Японская анимация"
-    ].enumerated().map { Community(id: "community-" + String($0.offset), name: $0.element, memberCount: 12 + $0.offset * 7) }
-
-    private var ownCommunities = Array(subscriptions.prefix(10))
-
-    private func memberships(for userID: String) -> [Community] {
-        switch userID {
-        case owner.id: ownCommunities
-        case "masha": Self.subscriptions
-        case "ilya": []
-        default: Array(Self.subscriptions.prefix(10))
-        }
-    }
-
-    func communitiesPage(userID: String, cursor: String?) async throws -> CommunitiesPage {
-        let ordered = memberships(for: userID).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        let (items, next) = Self.slice(ordered, cursor: cursor)
-        return CommunitiesPage(items: items, nextCursor: next)
-    }
-
-    func searchCommunities(_ query: String, cursor: String?) async throws -> CommunitiesPage {
-        let found = Self.ranked(Self.subscriptions, query: query, name: \.name)
-        let (items, next) = Self.slice(found, cursor: cursor)
-        return CommunitiesPage(items: items, nextCursor: next)
-    }
-
-    func createCommunity(name: String) async throws {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (3...64).contains(trimmed.count) else {
-            throw APIError(status: 400, code: "VALIDATION_FAILED", message: "Название сообщества должно содержать от 3 до 64 символов")
-        }
-        ownCommunities.insert(.init(id: UUID().uuidString, name: trimmed, memberCount: 1), at: 0)
-    }
-
     private func friends(of id: String) -> [ProfileContact] {
         if id == owner.id { return contacts.filter { relationship(for: $0.id) == .friends } }
         var list: [ProfileContact] = []
@@ -118,7 +77,7 @@ final class MockProfileService: ProfileService {
         let visibleFriends = friends(of: owner.id)
         return UserProfile(id: owner.id, name: owner.name, bio: "Не всё интересное можно рассказать словами.",
             friends: .init(total: visibleFriends.count, preview: Array(visibleFriends.prefix(5))),
-            communities: communitySection(for: owner.id), collections: nil, relationship: .none)
+            communities: nil, collections: nil, relationship: .none)
     }
 
     func profile(id: String) async throws -> UserProfile {
@@ -127,7 +86,7 @@ final class MockProfileService: ProfileService {
         let members = friends(of: id)
         return UserProfile(id: id, name: contact.name, bio: "Не всё интересное можно рассказать словами.",
             friends: .init(total: members.count, preview: Array(members.prefix(5))),
-            communities: communitySection(for: id), collections: nil, relationship: relationship(for: id))
+            communities: nil, collections: nil, relationship: relationship(for: id))
     }
 
     func perform(_ action: ProfileAction, for id: String) async throws -> UserProfile {
@@ -151,10 +110,6 @@ final class MockProfileService: ProfileService {
         return relationship(for: ownerID) == .friends ? .friend : .other
     }
 
-    private func communitySection(for userID: String) -> ProfileSection<Community> {
-        let items = memberships(for: userID)
-        return .init(total: items.count, preview: Array(items.prefix(2)))
-    }
 
     private func relationship(for id: String) -> ProfileRelationship {
         if let changed = relationships[id] { return changed }

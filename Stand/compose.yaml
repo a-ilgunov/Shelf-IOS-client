@@ -1,10 +1,15 @@
-# Local stand of «Полка»: User, Catalog and Community services behind an Nginx gateway on :8080/api/v1.
-# Collection Service has no code yet; the iOS app answers its routes with the agreed test responses.
-# Start with ./start.sh (clones the services into ./services and seeds the catalog).
+# Local stand of «Полка»: User, Moderation, Catalog, Collection and Community services behind an Nginx
+# gateway on :8080/api/v1, plus Garage (S3) for post images on :13900.
+# Start with ./start.sh (clones the services into ./services, applies schemas and seeds the catalog).
 name: shelf
 
 x-secrets:
   community: &community_secret local-community-secret-0123456789abcdef
+  collection: &collection_secret local-collection-secret-0123456789abcdef
+  catalog: &catalog_secret local-catalog-secret-0123456789abcdef
+  moderation: &moderation_secret local-moderation-secret-0123456789abcdef
+  s3_key: &s3_key GK0123456789abcdef0123456789abcdef
+  s3_secret: &s3_secret 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
 services:
   db:
@@ -16,7 +21,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./init-db.sh:/docker-entrypoint-initdb.d/00-init-db.sh:ro
-      - ./services/user/migrations/000001_init.sql:/migrations/user.sql:ro
+      - ./services/user/user-service/migrations/000001_init.sql:/migrations/user.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U shelf -d community"]
       interval: 3s
@@ -24,7 +29,7 @@ services:
     restart: unless-stopped
 
   users:
-    build: ./services/user
+    build: ./services/user/user-service
     environment:
       DATABASE_URL: postgres://shelf:shelf@db:5432/users?sslmode=disable
       JWT_SECRET: local-stand-jwt-secret
@@ -40,7 +45,7 @@ services:
     restart: unless-stopped
 
   catalog:
-    build: { context: ./services/catalog, dockerfile: DockerFile }
+    build: { context: ./services/catalog/CatalogService, dockerfile: DockerFile }
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__CatalogDatabase: "Host=db;Port=5432;Database=catalog;Username=shelf;Password=shelf"
@@ -62,9 +67,52 @@ services:
       SPRING_DATASOURCE_USERNAME: shelf
       SPRING_DATASOURCE_PASSWORD: shelf
       SPRING_DOCKER_COMPOSE_ENABLED: "false"
-      SPRING_APPLICATION_JSON: '{"service":{"user-service":{"url":"http://users:8080"}}}'
+      # Post image links are presigned for s3.base-url, so it must be reachable from the phone too.
+      SPRING_APPLICATION_JSON: >-
+        {"service":{"user-service":{"url":"http://users:8080"},"catalog-service":{"url":"http://catalog:8080"}},
+         "s3":{"base-url":"http://${STAND_HOST:-localhost}:13900"}}
       SERVICE_TOKEN: *community_secret
-    depends_on: { db: { condition: service_healthy }, users: { condition: service_started } }
+      AWS_ACCESS_KEY_ID: *s3_key
+      AWS_SECRET_ACCESS_KEY: *s3_secret
+      AWS_REGION: garage
+    depends_on: { db: { condition: service_healthy }, users: { condition: service_started }, s3: { condition: service_started } }
+    restart: unless-stopped
+
+  s3:
+    image: dxflrs/garage:v2.6.0
+    command: ["/garage", "server", "--single-node", "--default-bucket"]
+    environment:
+      GARAGE_RPC_SECRET: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      GARAGE_DEFAULT_ACCESS_KEY: *s3_key
+      GARAGE_DEFAULT_SECRET_KEY: *s3_secret
+      GARAGE_DEFAULT_BUCKET: community-images
+    ports: ["13900:3900"]
+    volumes:
+      - ./services/community/garage.toml:/etc/garage.toml:ro
+      - garage_meta:/var/lib/garage/meta
+      - garage_data:/var/lib/garage/data
+    restart: unless-stopped
+
+  collection:
+    build: { context: ./services/collection, dockerfile: ../../collection.Dockerfile }
+    environment:
+      ConnectionStrings__CollectionDatabase: "Host=db;Port=5432;Database=collection;Username=shelf;Password=shelf"
+      UserService__BaseUrl: http://users:8080
+      CatalogService__BaseUrl: http://catalog:8080
+      InternalService__ServiceToken: *collection_secret
+    depends_on: { db: { condition: service_healthy } }
+    restart: unless-stopped
+
+  moderation:
+    build: ./services/user/moderation-service
+    environment:
+      DATABASE_URL: postgres://shelf:shelf@db:5432/moderation?sslmode=disable
+      ADDR: ":8080"
+      USER_SERVICE_URL: http://users:8080
+      USER_SERVICE_TOKEN: *moderation_secret
+      CATALOG_SERVICE_URL: http://catalog:8080
+      CATALOG_SERVICE_TOKEN: *moderation_secret
+    depends_on: { db: { condition: service_healthy } }
     restart: unless-stopped
 
   gateway:
@@ -76,3 +124,5 @@ services:
 
 volumes:
   pgdata:
+  garage_meta:
+  garage_data:

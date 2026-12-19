@@ -1,0 +1,5 @@
+{
+  "images" : [ { "filename" : "community_not_found_and_standard_avatar.svg", "idiom" : "universal" } ],
+  "info" : { "author" : "xcode", "version" : 1 },
+  "properties" : { "preserves-vector-representation" : true }
+}

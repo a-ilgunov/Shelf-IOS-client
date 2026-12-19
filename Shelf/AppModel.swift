@@ -18,6 +18,8 @@ final class AppModel: ObservableObject {
     let profiles: ProfileService
     let catalog: CatalogService
     let collections: CollectionService
+    let communities: CommunityService
+    let submissions: SubmissionService
     @Published private(set) var notice: Notice?
     /// Bumped after collection, status or rating changes so that open pages reload their data.
     @Published private(set) var dataVersion = 0
@@ -38,9 +40,14 @@ final class AppModel: ObservableObject {
         let catalog: CatalogService = mocks ? MockCatalogService()
             : RemoteCatalogService(client: APIClient(baseURL: config.baseURL(for: .catalog), sessionStore: session))
         let profiles: ProfileService = mocks ? MockProfileService(session: session)
-            : RemoteProfileService(users: users, communities: communities, session: session)
+            : RemoteProfileService(users: users, session: session)
         self.catalog = catalog
         self.profiles = profiles
+        self.communities = mocks ? MockCommunityService(session: session, catalog: catalog)
+            : RemoteCommunityService(client: communities, users: users)
+        submissions = mocks ? MockSubmissionService(session: session, catalog: catalog)
+            : RemoteSubmissionService(catalog: APIClient(baseURL: config.baseURL(for: .catalog), sessionStore: session),
+                                      moderation: APIClient(baseURL: config.baseURL(for: .moderation), sessionStore: session))
         auth = mocks ? MockAuthService(session: session) : RemoteAuthService(client: users, session: session)
 
         let configuration = URLSessionConfiguration.default
@@ -68,14 +75,17 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Profile with its collection section, which comes from Collection Service.
+    /// Profile with its community and collection sections, which come from Community and Collection Services.
     func loadProfile(id: String?) async throws -> UserProfile {
         let profile: UserProfile
         if let id { profile = try await profiles.profile(id: id) } else { profile = try await profiles.myProfile() }
         guard !profile.isPrivate else { return profile }
+        async let joined = try? communities.userCommunities(userID: profile.id, cursor: nil, limit: 2)
         let page = try? await collections.collections(ownerID: profile.id, cursor: nil, limit: 2)
+        let groups = await joined
         return UserProfile(id: profile.id, name: profile.name, avatarURL: profile.avatarURL, bio: profile.bio,
-                           isPrivate: profile.isPrivate, friends: profile.friends, communities: profile.communities,
+                           isPrivate: profile.isPrivate, friends: profile.friends,
+                           communities: groups.map { ProfileSection(total: $0.nextCursor == nil ? $0.items.count : nil, preview: $0.items) },
                            collections: page.map { ProfileSection<ProfileCollection>(total: $0.total ?? $0.items.count, preview: $0.items) },
                            relationship: profile.relationship)
     }

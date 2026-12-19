@@ -27,8 +27,6 @@ struct CommunitiesView: View {
     @State private var nextCursor: String?
     @State private var requestCursor: String?
     @State private var revision = 0
-    @State private var creating = false
-    @State private var newName = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -45,8 +43,11 @@ struct CommunitiesView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(communities.enumerated()), id: \.element.id) { index, community in
-                            CommunityRow(community: community, index: index)
-                                .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                            Button { flow.show(.community(id: community.id)) } label: {
+                                CommunityRow(community: community, index: index)
+                                    .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading).contentShape(Rectangle())
+                            }
+                            .accessibilityIdentifier("communities.row.\(community.id)")
                             Rectangle().fill(ProfileColor.line).frame(height: 0.8)
                         }
 
@@ -58,7 +59,7 @@ struct CommunitiesView: View {
                             Button("Повторить") { reload(from: requestCursor) }
                                 .foregroundStyle(Palette.accent).frame(minHeight: 44)
                         case .unavailable:
-                            Text("Список сообществ пока недоступен").font(.subheadline).foregroundStyle(ProfileColor.muted)
+                            Text("Список сообществ скрыт настройками приватности").font(.subheadline).foregroundStyle(ProfileColor.muted)
                                 .multilineTextAlignment(.center).padding(.top, area.size.height * 0.28)
                         case .ready:
                             if communities.isEmpty {
@@ -81,7 +82,7 @@ struct CommunitiesView: View {
                         }
 
                         if isOwner {
-                            Button { newName = ""; creating = true } label: {
+                            Button { flow.show(.createCommunity) } label: {
                                 Label("Создать сообщество", systemImage: "plus")
                                     .font(.footnote.weight(.medium)).foregroundStyle(Palette.accent)
                                     .padding(.horizontal, 18).frame(minHeight: 40)
@@ -97,12 +98,8 @@ struct CommunitiesView: View {
         .padding(.horizontal, 20).frame(maxWidth: 580).frame(maxWidth: .infinity)
         .buttonStyle(.plain).foregroundStyle(Palette.ink)
         .background(ProfileColor.background.ignoresSafeArea())
-        .task(id: revision) { await load() }
-        .alert("Новое сообщество", isPresented: $creating) {
-            TextField("Название (3–64 символа)", text: $newName)
-            Button("Создать") { Task { await create() } }
-            Button("Отмена", role: .cancel) {}
-        } message: { Text("Вы станете владельцем сообщества.") }
+        .task(id: "\(revision)|\(flow.app.dataVersion)") { await load() }
+        .refreshes { requestCursor = nil; await load() }
     }
 
     private func reload(from cursor: String?) {
@@ -115,7 +112,7 @@ struct CommunitiesView: View {
         let cursor = requestCursor
         state = .loading
         do {
-            let page = try await flow.profiles.communitiesPage(userID: userID, cursor: cursor)
+            let page = try await flow.app.communities.userCommunities(userID: userID, cursor: cursor, limit: 20)
             try Task.checkCancellation()
             if cursor == nil {
                 communities = page.items
@@ -126,34 +123,11 @@ struct CommunitiesView: View {
             nextCursor = page.nextCursor
             requestCursor = nil
             state = .ready
-        } catch ProfileError.unavailable {
+        } catch let error as APIError where error.status == 404 {
             state = .unavailable
         } catch {
             if !Task.isCancelled { state = .failed }
         }
     }
 
-    /// Community Service: `POST /communities`; the creator becomes the owner.
-    @MainActor private func create() async {
-        let name = newName.trimmed
-        guard (3...64).contains(name.count) else {
-            flow.app.notify("Название сообщества должно содержать от 3 до 64 символов", error: true)
-            return
-        }
-        do {
-            try await flow.profiles.createCommunity(name: name)
-            flow.app.notify("Сообщество создано")
-            flow.app.dataChanged()
-            reload(from: nil)
-        } catch let error as APIError {
-            switch error.code {
-            case "COMMUNITY_NAME_TAKEN": flow.app.notify("Сообщество с таким названием уже существует", error: true)
-            case "COMMUNITY_OWNER_LIMIT": flow.app.notify("Можно создать не более 10 сообществ", error: true)
-            case "VALIDATION_FAILED": flow.app.notify("Название сообщества должно содержать от 3 до 64 символов", error: true)
-            default: flow.app.notify("Не удалось создать сообщество. Попробуйте позже", error: true)
-            }
-        } catch {
-            flow.app.notify("Не удалось создать сообщество. Попробуйте позже", error: true)
-        }
-    }
 }

@@ -5,7 +5,7 @@ import Foundation
 /// per-service URLs are only for local runs without the gateway.
 struct AppConfig {
     enum Service: String, CaseIterable {
-        case user = "User", catalog = "Catalog", collection = "Collection", community = "Community"
+        case user = "User", catalog = "Catalog", collection = "Collection", community = "Community", moderation = "Moderation"
     }
 
     let gateway: URL

@@ -94,4 +94,63 @@ final class ShelfStandTests: XCTestCase {
         see("Оценка сохранена")
         capture("s7-object-rated")
     }
+
+    /// Calls the stand directly, as another person would do from their phone.
+    private func api(_ method: String, _ path: String, token: String? = nil, json: [String: Any]) -> [String: Any] {
+        let base = ProcessInfo.processInfo.environment["SHELF_STAND_URL"]!
+        var request = URLRequest(url: URL(string: base + "/" + path)!)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: json)
+        var result: [String: Any] = [:]
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { data, _, _ in
+            result = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            done.signal()
+        }.resume()
+        done.wait()
+        return result
+    }
+
+    private func post(_ text: String, to community: String, token: String) {
+        let base = ProcessInfo.processInfo.environment["SHELF_STAND_URL"]!
+        var request = URLRequest(url: URL(string: base + "/communities/\(community)/posts")!)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
+        request.setValue("multipart/form-data; boundary=b", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("--b\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n\(text)\r\n--b--\r\n".utf8)
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { _, _, _ in done.signal() }.resume()
+        done.wait()
+    }
+
+    private func pullToRefresh() {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        start.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+    }
+
+    func testPullToRefreshShowsPostsOfOthers() {
+        let name = "rf" + String(Int(Date().timeIntervalSince1970) % 10_000_000)
+        _ = api("POST", "auth/register", json: ["email": name + "@polka.test", "username": name,
+                                                "password": "Polka2026Test", "password_confirmation": "Polka2026Test"])
+        let token = api("POST", "auth/login", json: ["identifier": name, "password": "Polka2026Test"])["access_token"] as? String ?? ""
+        let community = api("POST", "communities", token: token, json: ["name": "Обновление " + name])["id"] as? String ?? ""
+        XCTAssertFalse(community.isEmpty)
+
+        tap("tab.TabSearch")
+        tap("search.category.communities")
+        type(name, into: "search.query")
+        tap("search.community." + community)
+        see("В сообществе пока нет публикаций")
+
+        post("Первый пост " + name, to: community, token: token)
+        pullToRefresh()
+        see("Первый пост " + name)
+        post("Второй пост " + name, to: community, token: token)
+        pullToRefresh()
+        see("Второй пост " + name)
+        capture("80-refreshed-community")
+    }
 }

@@ -16,6 +16,11 @@ fetch() {
 fetch user https://github.com/alina965/shelf-user-and-moderation-services.git
 fetch catalog https://github.com/Uvanko1/CatalogService.git
 fetch community https://github.com/MjolnirQ/Community.git
+fetch collection https://github.com/Uvanko1/CollectionService.git
+
+# Community signs post image links for this address and uploads through it too, so it has to work both
+# inside Docker and from the phone: the Mac's Wi-Fi IP.
+export STAND_HOST=$(ipconfig getifaddr en0 2>/dev/null || echo host.docker.internal)
 
 # Gradle for Community is downloaded here, with resume and the official checksum: inside the build a slow
 # connection times out and loses everything downloaded so far.
@@ -49,17 +54,28 @@ gradle_dist() {
 # The build log is kept in build.log for ./progress.sh.
 : > build.log
 FAILED=""
-for service in users catalog community; do
+for service in users moderation catalog collection community; do
   if [ "$PULL" = 1 ] || ! docker image inspect "shelf-$service" > /dev/null 2>&1; then
     if [ "$service" = community ] && ! gradle_dist; then FAILED="$FAILED community"; continue; fi
-    echo "Building $service… (подробности: tail -f build.log или ./progress.sh)"
+    echo "Building ${service}… (подробности: tail -f build.log или ./progress.sh)"
     docker compose build "$service" 2>&1 | tee -a build.log > /dev/null || FAILED="$FAILED $service"
   fi
 done
-READY="db gateway"
-for service in users catalog community; do
+READY="db s3 gateway"
+for service in users moderation catalog collection community; do
   docker image inspect "shelf-$service" > /dev/null 2>&1 && READY="$READY $service"
 done
+docker compose up -d --no-build db
+until docker compose exec -T db pg_isready -U shelf -q 2>/dev/null; do sleep 2; done
+# Databases added after the volume was created, and the schemas of services without a migration runner.
+for db in users catalog community collection moderation; do
+  docker compose exec -T db psql -U shelf -d postgres -tAc "select 1 from pg_database where datname='$db'" | grep -q 1 \
+    || docker compose exec -T db psql -q -U shelf -d postgres -c "create database $db"
+done
+docker compose exec -T db psql -q -U shelf -d moderation < services/user/moderation-service/migrations/000001_init.sql
+if docker image inspect shelf-collection > /dev/null 2>&1; then
+  docker run --rm --entrypoint cat shelf-collection /app/migrate.sql | docker compose exec -T db psql -q -U shelf -d collection
+fi
 docker compose up -d --no-build $READY
 
 if [[ " $READY " == *" catalog "* ]]; then
@@ -77,6 +93,8 @@ echo
 curl -s localhost:8080/api/v1/health && echo "  ← User Service"
 curl -s -o /dev/null -w "%{http_code}  ← Catalog Service\n" localhost:8080/api/v1/catalog/categories
 curl -s -o /dev/null -w "%{http_code}  ← Community Service\n" localhost:8080/api/v1/communities
+curl -s -o /dev/null -w "%{http_code}  ← Collection Service (401 — нужен вход, это нормально)\n" -X POST localhost:8080/api/v1/collections
+curl -s -o /dev/null -w "%{http_code}  ← Moderation Service (401 — нужен вход, это нормально)\n" localhost:8080/api/v1/moderation/catalog-submissions
 IP=$(ipconfig getifaddr en0 2>/dev/null || echo "<IP Мака>")
 echo
 echo "Симулятор:  http://localhost:8080/api/v1"
