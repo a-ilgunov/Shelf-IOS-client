@@ -14,6 +14,7 @@
     <key>ShelfUserServiceURL</key><string></string>
     <key>ShelfCatalogServiceURL</key><string></string>
     <key>ShelfCommunityServiceURL</key><string></string>
+    <key>ShelfModerationServiceURL</key><string></string>
     <key>ShelfCollectionServiceURL</key><string></string>
     <!-- NO: Collection Service answers with the agreed test responses inside the app. -->
     <key>ShelfCollectionServiceReady</key><false/>

@@ -21,11 +21,19 @@ struct APIError: LocalizedError, Equatable {
 
 enum AuthMode { case none, optional, required }
 
+struct UploadFile: Equatable {
+    var field = "image"
+    let fileName: String
+    let mimeType: String
+    let data: Data
+}
+
 struct APIRequest {
     var method = "GET"
     var path: String
     var query: [URLQueryItem] = []
     var body: Data?
+    var contentType = "application/json"
     var auth = AuthMode.optional
     var idempotencyKey: String?
 
@@ -39,6 +47,27 @@ struct APIRequest {
     func json<T: Encodable>(_ value: T) -> APIRequest {
         var copy = self
         copy.body = try? APIClient.encoder.encode(value)
+        return copy
+    }
+
+    /// `multipart/form-data` with text fields and at most one file (posts and catalog submissions).
+    func multipart(_ fields: [(String, String)], file: UploadFile? = nil) -> APIRequest {
+        var copy = self
+        let boundary = "shelf-" + UUID().uuidString
+        var data = Data()
+        func add(_ text: String) { data.append(Data(text.utf8)) }
+        for (name, value) in fields {
+            add("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n")
+        }
+        if let file {
+            add("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(file.field)\"; filename=\"\(file.fileName)\"\r\n")
+            add("Content-Type: \(file.mimeType)\r\n\r\n")
+            data.append(file.data)
+            add("\r\n")
+        }
+        add("--\(boundary)--\r\n")
+        copy.body = data
+        copy.contentType = "multipart/form-data; boundary=" + boundary
         return copy
     }
 
@@ -124,7 +153,7 @@ final class APIClient {
         urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body = request.body {
             urlRequest.httpBody = body
-            urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            urlRequest.setValue(request.contentType, forHTTPHeaderField: "Content-Type")
         }
         if request.auth != .none, let token = sessionStore.session?.accessToken {
             urlRequest.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")

@@ -42,6 +42,7 @@ final class ShelfCatalogTests: XCTestCase {
 
     func testCatalogObjectRatingCollectionAndStatus() {
         tap("tab.TabFeed")
+        tap("feed.catalog")
         see("Каталог")
         see("1984")
         capture("20-catalog")

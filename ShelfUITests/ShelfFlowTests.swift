@@ -29,7 +29,7 @@ final class ShelfFlowTests: XCTestCase {
 
     func testTabsAndEmptyMockLogin() {
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 4))
-        for (tab, title) in [("TabFeed", "Каталог"), ("TabSearch", "Введите имя пользователя для поиска"), ("TabMessages", "Экран сообщений")] {
+        for (tab, title) in [("TabFeed", "Лента"), ("TabSearch", "Введите имя пользователя для поиска"), ("TabMessages", "Экран сообщений")] {
             tap("tab." + tab)
             see(title)
         }

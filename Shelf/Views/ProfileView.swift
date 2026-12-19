@@ -81,11 +81,14 @@ struct ProfileView<Actions: View>: View {
         if let communities = profile.communities {
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(Array(communities.preview.enumerated()), id: \.element.id) { index, community in
-                    CommunityRow(community: community, index: index)
+                    Button { flow.show(.community(id: community.id)) } label: {
+                        CommunityRow(community: community, index: index).frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
             }
         } else {
-            hiddenNote("Список сообществ пока недоступен")
+            hiddenNote("Список сообществ скрыт настройками приватности")
         }
         divider
         Button {

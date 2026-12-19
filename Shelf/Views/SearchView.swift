@@ -10,6 +10,7 @@ struct SearchView: View {
         let name: String
         var detail: String?
         var avatarURL: URL?
+        var joined = false
     }
 
     @State private var category = Category.users
@@ -99,6 +100,16 @@ struct SearchView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.name).font(.subheadline)
                 if let detail = row.detail { Text(detail).font(.caption).foregroundStyle(ProfileColor.muted) }
+                if category == .communities {
+                    if row.joined {
+                        Text("Вы подписаны").font(.caption).foregroundStyle(ProfileColor.muted)
+                    } else {
+                        Button("Подписаться") { Task { await join(row) } }
+                            .font(.caption.weight(.semibold)).foregroundStyle(Palette.accent)
+                            .padding(.horizontal, 12).frame(minHeight: 30).background(ShelfColor.soft, in: RoundedRectangle(cornerRadius: 8))
+                            .buttonStyle(.plain).padding(.top, 4).accessibilityIdentifier("search.join." + row.id)
+                    }
+                }
             }
             Spacer()
         }
@@ -107,7 +118,20 @@ struct SearchView: View {
             Button { flow.openProfile(id: row.id) } label: { content }
                 .buttonStyle(.plain).accessibilityIdentifier("search.user." + row.id)
         } else {
-            content
+            Button { flow.show(.community(id: row.id)) } label: { content }
+                .buttonStyle(.plain).accessibilityIdentifier("search.community." + row.id)
+        }
+    }
+
+    private func join(_ row: Row) async {
+        guard flow.app.isSignedIn else { flow.requireLogin(); return }
+        do {
+            try await flow.app.communities.join(id: row.id)
+            if let index = rows.firstIndex(where: { $0.id == row.id }) { rows[index].joined = true }
+            flow.app.notify("Вы подписались на сообщество")
+            flow.app.dataChanged()
+        } catch {
+            flow.app.notify(CommunityMessages.text(for: error, fallback: "Не удалось подписаться. Попробуйте позже"), error: true)
         }
     }
 
@@ -159,9 +183,9 @@ struct SearchView: View {
             let page = try await flow.profiles.searchUsers(search, cursor: cursor)
             return (page.users.map { Row(id: $0.id, name: $0.name, avatarURL: $0.avatarURL) }, page.nextCursor)
         case .communities:
-            let page = try await flow.profiles.searchCommunities(search, cursor: cursor)
+            let page = try await flow.app.communities.search(search, cursor: cursor)
             return (page.items.map {
-                Row(id: $0.id, name: $0.name, detail: $0.memberCount.map { Format.count($0, "участник", "участника", "участников") })
+                Row(id: $0.id, name: $0.name, detail: $0.memberCount.map { Format.members($0) + " · Открытое" }, joined: $0.isMember)
             }, page.nextCursor)
         }
     }

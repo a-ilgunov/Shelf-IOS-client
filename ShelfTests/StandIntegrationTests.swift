@@ -65,19 +65,92 @@ final class StandIntegrationTests: XCTestCase {
         let auth = RemoteAuthService(client: api, session: session)
         let name = "stand" + String(Int(Date().timeIntervalSince1970 * 1000) % 100_000_000)
         try await auth.register(email: name + "@polka.test", username: name, password: "Polka2026Test", confirmation: "Polka2026Test")
-        let profiles = RemoteProfileService(users: api, communities: api, session: session)
+        let communities = RemoteCommunityService(client: api, users: api)
 
         let title = "Клуб " + name
-        try await profiles.createCommunity(name: title)
-        let page = try await profiles.searchCommunities(name, cursor: nil)
+        let created = try await communities.create(name: title, policy: .allMembers)
+        XCTAssertEqual(created.myMembership, .owner)
+        let page = try await communities.search(name, cursor: nil)
         XCTAssertEqual(page.items.first?.name, title)
         XCTAssertEqual(page.items.first?.memberCount, 1, "the creator is the first member")
+        let mine = try await communities.userCommunities(userID: try XCTUnwrap(session.userID), cursor: nil, limit: 20)
+        XCTAssertEqual(mine.items.map(\.id), [created.id], "O08 lists the user's communities")
 
         do {
-            try await profiles.createCommunity(name: title)
+            _ = try await communities.create(name: title, policy: .allMembers)
             XCTFail("names are unique")
         } catch let error as APIError {
             XCTAssertEqual(error.code, "COMMUNITY_NAME_TAKEN")
         }
     }
+
+    func testPostsCommentsAndFeedWithRealAccounts() async throws {
+        let stamp = String(Int(Date().timeIntervalSince1970 * 1000) % 100_000_000)
+        func account(_ name: String) async throws -> (SessionStore, RemoteCommunityService) {
+            let session = SessionStore(refreshBaseURL: gateway, keychain: nil)
+            let api = client(session)
+            try await RemoteAuthService(client: api, session: session)
+                .register(email: name + "@polka.test", username: name, password: "Polka2026Test", confirmation: "Polka2026Test")
+            return (session, RemoteCommunityService(client: api, users: api))
+        }
+        let (_, owner) = try await account("own" + stamp)
+        let (readerSession, reader) = try await account("rd" + stamp)
+
+        let community = try await owner.create(name: "Посты " + stamp, policy: .allMembers)
+        let objectID = try await RemoteCatalogService(client: client(SessionStore(refreshBaseURL: nil, keychain: nil)))
+            .objects(query: nil, categoryID: nil, from: nil, limit: 1).items.first?.id
+        // 1×1 PNG.
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
+        await XCTExpectFailureAsync("Catalog has no /internal/catalog/objects/resolve, which Community calls for catalog_object_id") {
+            do {
+                let attached = try await owner.createPost(communityID: community.id, NewPost(text: "С объектом", objectID: objectID),
+                                                          idempotencyKey: UUID().uuidString)
+                XCTAssertEqual(attached.object?.id, objectID)
+            } catch {
+                XCTFail("post with a catalog object: \(error)")
+            }
+        }
+        let post = try await owner.createPost(communityID: community.id,
+                                              NewPost(text: "Первый пост", image: UploadFile(fileName: "a.png", mimeType: "image/png", data: png)),
+                                              idempotencyKey: UUID().uuidString)
+        XCTAssertEqual(post.communityName, community.name)
+        XCTAssertNotNil(post.imageURL, "the image is stored in S3 and returned as a link")
+        if let url = post.imageURL {
+            let (_, response) = try await URLSession.shared.data(from: url)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "the image link opens: \(url)")
+        }
+
+        do {
+            _ = try await reader.createPost(communityID: community.id, NewPost(text: "Чужой"), idempotencyKey: UUID().uuidString)
+            XCTFail("only members post")
+        } catch let error as APIError {
+            XCTAssertEqual(error.status, 403)
+        }
+        try await reader.join(id: community.id)
+        let feed = try await reader.feed(cursor: nil)
+        XCTAssertEqual(feed.items.first?.id, post.id, "the feed shows posts of joined communities")
+
+        let comment = try await reader.addComment(postID: post.id, text: "Отличный пост")
+        XCTAssertEqual(comment.author.name, "rd" + stamp)
+        let afterComment = try await owner.post(id: post.id)
+        XCTAssertEqual(afterComment.commentCount, 1)
+        try await owner.deleteComment(id: comment.id)
+        let left = try await reader.comments(postID: post.id, cursor: nil)
+        XCTAssertEqual(left.items.count, 0, "the community owner deletes any comment")
+
+        let mine = try await reader.userCommunities(userID: try XCTUnwrap(readerSession.userID), cursor: nil, limit: 20)
+        XCTAssertEqual(mine.items.map(\.id), [community.id])
+        try await reader.leave(id: community.id)
+        try await owner.deletePost(id: post.id)
+        try await owner.delete(id: community.id)
+    }
+}
+
+/// `XCTExpectFailure` for async checks.
+@MainActor
+func XCTExpectFailureAsync(_ reason: String, _ body: () async -> Void) async {
+    let options = XCTExpectedFailure.Options()
+    options.isStrict = false
+    XCTExpectFailure(reason, options: options)
+    await body()
 }
