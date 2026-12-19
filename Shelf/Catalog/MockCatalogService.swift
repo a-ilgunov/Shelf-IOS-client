@@ -75,12 +75,20 @@ final class MockCatalogService: CatalogService {
         .init(title: "ВАЛЛ-И", category: "3", average: 8.8, count: 1310)
     ]
 
-    private let objects: [CatalogObject] = seeds.enumerated().map { index, seed in
+    private var objects: [CatalogObject] = seeds.enumerated().map { index, seed in
         CatalogObject(id: String(index + 1), title: seed.title, description: seed.description, categoryID: seed.category,
                       imageURL: nil, rating: .summary(RatingSummary(average: seed.average, count: seed.count)))
     }
 
     func categories() async throws -> [CatalogCategory] { Self.categoryList }
+
+    /// An approved submission becomes a catalog object, as Catalog does on the administrator's decision.
+    func addApproved(title: String, description: String?, categoryID: String) -> String {
+        let id = String(objects.count + 1)
+        objects.append(CatalogObject(id: id, title: title, description: description, categoryID: categoryID, imageURL: nil,
+                                     rating: .summary(RatingSummary(average: nil, count: 0))))
+        return id
+    }
 
     func objects(query: String?, categoryID: String?, from token: PageToken?, limit: Int) async throws -> CatalogPage {
         var list = objects.sorted {

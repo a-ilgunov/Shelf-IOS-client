@@ -208,4 +208,32 @@ final class ServiceDecodingTests: XCTestCase {
         XCTAssertEqual(mine.items.first?.memberCount, 4)
         XCTAssertTrue(FixtureProtocol.requests.contains { $0.url?.query?.contains("limit=2") == true })
     }
+
+    // MARK: Session
+
+    func testServiceRejectingRenewedTokenKeepsTheSession() async throws {
+        URLProtocol.registerClass(FixtureProtocol.self)
+        defer { URLProtocol.unregisterClass(FixtureProtocol.self) }
+        let store = SessionStore(refreshBaseURL: URL(string: "https://shelf.test/api/v1")!, keychain: nil)
+        store.start(accessToken: "old", refreshToken: "r1", expiresIn: 3600, userID: "u1", remember: false)
+        let catalog = APIClient(baseURL: URL(string: "https://shelf.test/api/v1")!, sessionStore: store, configuration: {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [FixtureProtocol.self]
+            return configuration
+        }())
+        FixtureProtocol.routes["GET /api/v1/catalog/submissions/me"] = (401, #"{"error":{"code":"UNAUTHORIZED","message":"Недействительный токен"}}"#)
+        FixtureProtocol.routes["POST /api/v1/auth/refresh"] = (200, #"{"access_token":"new","refresh_token":"r2","expires_in":900}"#)
+
+        do {
+            try await catalog.send(APIRequest("GET", "catalog/submissions/me", auth: .required))
+            XCTFail("the service keeps answering 401")
+        } catch let error as APIError {
+            XCTAssertEqual(error.status, 401)
+        }
+        XCTAssertEqual(store.session?.accessToken, "new", "the token was renewed and the user is still signed in")
+
+        FixtureProtocol.routes["POST /api/v1/auth/refresh"] = (401, #"{"error":{"code":"UNAUTHORIZED","message":"Сессия истекла"}}"#)
+        _ = try? await catalog.send(APIRequest("GET", "catalog/submissions/me", auth: .required))
+        XCTAssertNil(store.session, "a rejected refresh token ends the session")
+    }
 }

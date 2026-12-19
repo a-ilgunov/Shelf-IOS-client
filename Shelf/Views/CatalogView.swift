@@ -25,9 +25,30 @@ struct CatalogView: View {
             ScreenHeader(backTitle: backTitle, title: "Каталог") { flow.back() }
             SearchField(text: $query, prompt: "Поиск объектов по названию", id: "catalog.search")
             if !categories.isEmpty { chips }
+            submissionLinks
             content
         }
         .task(id: request) { await loadFirstPage() }
+    }
+
+    /// "Предложить объект +" and "Мои заявки ›" from "Каталог — все разделы (через ленту)".
+    private var submissionLinks: some View {
+        VStack(spacing: 0) {
+            ForEach([("Предложить объект", "plus", ShelfPage.suggestObject, "catalog.suggest"),
+                     ("Мои заявки", "chevron.right", ShelfPage.mySubmissions, "catalog.mySubmissions")], id: \.0) { title, icon, page, id in
+                Button {
+                    if flow.app.isSignedIn { flow.show(page) } else { flow.requireLogin() }
+                } label: {
+                    HStack {
+                        Text(title).font(.subheadline)
+                        Spacer()
+                        Image(systemName: icon).font(.footnote.weight(.semibold))
+                    }
+                    .foregroundStyle(Palette.accent).frame(minHeight: 40).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityIdentifier(id)
+            }
+        }
     }
 
     private var chips: some View {
