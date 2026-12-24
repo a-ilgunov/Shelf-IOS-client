@@ -1,0 +1,7 @@
+# Opens the gateway of the team stand (Stand/team/deploy) to the Wi-Fi network, so that an iPhone can reach it
+# at http://<Mac IP>:8080/api/v1. The team compose publishes it on 127.0.0.1 only.
+# Connected through COMPOSE_FILE in Stand/team/deploy/.env.
+services:
+  nginx:
+    ports: !override
+      - "0.0.0.0:${GATEWAY_PORT:-8080}:8080"

@@ -105,9 +105,8 @@ struct SearchView: View {
                         Text("Вы подписаны").font(.caption).foregroundStyle(ProfileColor.muted)
                     } else {
                         Button("Подписаться") { Task { await join(row) } }
-                            .font(.caption.weight(.semibold)).foregroundStyle(Palette.accent)
-                            .padding(.horizontal, 12).frame(minHeight: 30).background(ShelfColor.soft, in: RoundedRectangle(cornerRadius: 8))
-                            .buttonStyle(.plain).padding(.top, 4).accessibilityIdentifier("search.join." + row.id)
+                            .buttonStyle(CompactButtonStyle(fill: ShelfColor.soft, font: .caption.weight(.semibold), height: 30, radius: 8))
+                            .padding(.top, 4).accessibilityIdentifier("search.join." + row.id)
                     }
                 }
             }

@@ -25,6 +25,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var dataVersion = 0
     private(set) var collectionStub: CollectionBackendStub?
     private var sessionObserver: Any?
+    private var expiryObserver: Any?
+    private var problemObserver: Any?
+    /// The connection notice stays on screen over the screens' own "Не удалось…" for its 3 seconds.
+    private var problemShownAt: Date?
 
     var userID: String? { session.userID }
     var isSignedIn: Bool { session.session != nil }
@@ -51,7 +55,8 @@ final class AppModel: ObservableObject {
         auth = mocks ? MockAuthService(session: session) : RemoteAuthService(client: users, session: session)
 
         let configuration = URLSessionConfiguration.default
-        if !config.collectionServiceReady {
+        // Test data always uses the agreed Collection responses; the server is used once it is ready.
+        if mocks || !config.collectionServiceReady {
             let stub = Self.makeCollectionStub(mocks: mocks, catalog: catalog, profiles: profiles)
             CollectionBackendStub.shared = stub
             collectionStub = stub
@@ -60,13 +65,34 @@ final class AppModel: ObservableObject {
         }
         let collectionClient = APIClient(baseURL: config.baseURL(for: .collection), sessionStore: session,
                                          configuration: configuration)
-        collections = RemoteCollectionService(client: collectionClient, catalog: catalog)
+        var ownerNames: [String: String] = [:]
+        collections = RemoteCollectionService(client: collectionClient, catalog: catalog, viewer: { session.userID }) { ownerID in
+            if let name = ownerNames[ownerID] { return name }
+            let name = try? await profiles.profile(id: ownerID).name
+            ownerNames[ownerID] = name
+            return name
+        }
         sessionObserver = session.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        expiryObserver = session.$expired.removeDuplicates().filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.notify("Сессия истекла. Войдите снова", error: true) }
+        }
+        problemObserver = NotificationCenter.default.addObserver(forName: APIClient.problemNotification, object: nil, queue: .main) { [weak self] note in
+            guard let error = note.userInfo?["error"] as? APIError else { return }
+            MainActor.assumeIsolated { self?.announce(error) }
+        }
     }
 
     func dataChanged() { dataVersion += 1 }
 
+    private func announce(_ problem: APIError) {
+        let text = problem.isTransport ? "Нет соединения с сервером. Проверьте интернет и попробуйте снова"
+            : "Сервис временно недоступен. Попробуйте позже"
+        notify(text, error: true)
+        problemShownAt = Date()
+    }
+
     func notify(_ text: String, error: Bool = false) {
+        if error, let shown = problemShownAt, Date().timeIntervalSince(shown) < 3, notice?.isError == true { return }
         let notice = Notice(text: text, isError: error)
         self.notice = notice
         Task {

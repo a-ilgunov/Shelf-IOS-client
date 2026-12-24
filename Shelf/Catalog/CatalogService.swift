@@ -99,16 +99,17 @@ final class RemoteCatalogService: CatalogService {
         }
     }
 
-    /// The contract describes `{items, next_cursor}`; the current Catalog build returns a bare array.
+    /// The contract describes `{items, next_cursor}` (Catalog sends the cursor as a number); early Catalog builds
+    /// returned a bare array paged by `page`.
     private enum ObjectList: Decodable {
         case array([ObjectDTO])
         case page([ObjectDTO], String?)
 
         init(from decoder: Decoder) throws {
             if let array = try? [ObjectDTO](from: decoder) { self = .array(array); return }
-            struct Page: Decodable { let items: [ObjectDTO]; let nextCursor: String? }
+            struct Page: Decodable { let items: [ObjectDTO]; let nextCursor: FlexibleID? }
             let page = try Page(from: decoder)
-            self = .page(page.items, page.nextCursor)
+            self = .page(page.items, page.nextCursor?.value)
         }
     }
 

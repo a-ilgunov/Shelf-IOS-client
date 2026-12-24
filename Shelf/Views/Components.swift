@@ -35,6 +35,39 @@ struct SoftButtonStyle: ButtonStyle {
     }
 }
 
+/// Filled button for deleting and rejecting. The size and fill belong to the label, so the whole button reacts to
+/// a tap: a `.frame` or `.background` put on the `Button` itself leaves only its text tappable.
+struct DangerButtonStyle: ButtonStyle {
+    var color = Palette.rust
+    var height: CGFloat = 50
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: height)
+            .background(color, in: RoundedRectangle(cornerRadius: 13))
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+/// Small button sized by its text, tappable over its whole fill; without a fill it is a text link with a larger tap area.
+struct CompactButtonStyle: ButtonStyle {
+    var fill = Color.clear
+    var font: Font?
+    var padding: CGFloat = 12
+    var height: CGFloat = 44
+    var radius: CGFloat = 10
+    var wide = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(font)
+            .foregroundStyle(Palette.accent)
+            .padding(.horizontal, padding).frame(maxWidth: wide ? .infinity : nil, minHeight: height)
+            .background(fill, in: RoundedRectangle(cornerRadius: radius))
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
 /// "← Лента" link above a large page title.
 struct ScreenHeader: View {
     var backTitle: String?
@@ -282,9 +315,8 @@ struct ErrorBox: View {
                 .background(ShelfColor.errorBackground, in: RoundedRectangle(cornerRadius: 14))
                 .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(ShelfColor.errorBorder) }
             if let retry {
-                Button("Повторить", action: retry).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.accent)
-                    .padding(.horizontal, 16).frame(minHeight: 38)
-                    .background(ShelfColor.soft, in: Capsule()).buttonStyle(.plain)
+                Button("Повторить", action: retry)
+                    .buttonStyle(CompactButtonStyle(fill: ShelfColor.soft, font: .subheadline.weight(.semibold), padding: 16, height: 38, radius: 19))
             }
         }
         .padding(.vertical, 12)

@@ -14,6 +14,8 @@ final class SessionStore: ObservableObject {
     }
 
     @Published private(set) var session: Session?
+    /// Set when User Service rejected the refresh token, as opposed to signing out.
+    @Published private(set) var expired = false
     /// User Service base URL for `POST /auth/refresh`; nil when tokens are local test values.
     private let refreshBaseURL: URL?
     private let keychain: Keychain?
@@ -34,6 +36,7 @@ final class SessionStore: ObservableObject {
     }
 
     func start(accessToken: String, refreshToken: String, expiresIn: TimeInterval, userID: String, remember: Bool) {
+        expired = false
         let session = Session(accessToken: accessToken, refreshToken: refreshToken,
                               expiresAt: Date().addingTimeInterval(expiresIn), userID: userID, remember: remember)
         self.session = session
@@ -81,6 +84,7 @@ final class SessionStore: ObservableObject {
             return renewed
         } catch let error as APIError where error.status == 401 {
             end()
+            expired = true
             throw error
         }
     }

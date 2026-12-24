@@ -36,6 +36,8 @@ struct APIRequest {
     var contentType = "application/json"
     var auth = AuthMode.optional
     var idempotencyKey: String?
+    /// False for background checks whose failure the user doesn't need to hear about.
+    var reportsProblems = true
 
     init(_ method: String = "GET", _ path: String, query: [URLQueryItem] = [], auth: AuthMode = .optional) {
         self.method = method
@@ -68,6 +70,12 @@ struct APIRequest {
         add("--\(boundary)--\r\n")
         copy.body = data
         copy.contentType = "multipart/form-data; boundary=" + boundary
+        return copy
+    }
+
+    func silent() -> APIRequest {
+        var copy = self
+        copy.reportsProblems = false
         return copy
     }
 
@@ -131,9 +139,17 @@ final class APIClient {
         if request.auth != .none, !retried, sessionStore.needsRefresh {
             _ = try? await sessionStore.refresh()
         }
-        let (data, response) = try await transfer(urlRequest(for: request))
+        let data: Data, response: HTTPURLResponse
+        do {
+            (data, response) = try await transfer(urlRequest(for: request))
+        } catch let error as APIError {
+            if request.reportsProblems { Self.report(error) }
+            throw error
+        }
         guard (200..<300).contains(response.statusCode) else {
             let error = Self.error(from: data, status: response.statusCode)
+            // 502–504: the service is down or not reachable; a 500 is the screen's own error to explain.
+            if (502...504).contains(response.statusCode), request.reportsProblems { Self.report(error) }
             if response.statusCode == 401, error.code == "UNAUTHORIZED", request.auth != .none, !retried,
                sessionStore.session != nil, (try? await sessionStore.refresh()) != nil {
                 return try await perform(request, retried: true)
@@ -178,6 +194,14 @@ final class APIClient {
         } catch {
             throw APIError.transport(error)
         }
+    }
+
+    /// Lost connection and unavailable services are announced once for the whole app (see AppModel), so every
+    /// screen explains them the same way.
+    nonisolated static let problemNotification = Notification.Name("ShelfAPIProblem")
+
+    nonisolated private static func report(_ error: APIError) {
+        NotificationCenter.default.post(name: problemNotification, object: nil, userInfo: ["error": error])
     }
 
     nonisolated static func error(from data: Data, status: Int) -> APIError {

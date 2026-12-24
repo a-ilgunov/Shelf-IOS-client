@@ -56,7 +56,7 @@ struct CollectionsView: View {
                         case .failed:
                             notice("Не удалось загрузить данные. Попробуйте позже")
                             Button("Повторить") { Task { await load() } }
-                                .foregroundStyle(Palette.accent).frame(maxWidth: .infinity, minHeight: 44)
+                                .buttonStyle(CompactButtonStyle(wide: true))
                         case .ready:
                             if items.isEmpty {
                                 Text(isOwner ? "У вас пока нет коллекций" : "Нет доступных коллекций")
@@ -66,7 +66,7 @@ struct CollectionsView: View {
                             if moreFailed {
                                 notice("Не удалось загрузить коллекции")
                                 Button("Повторить") { Task { await loadMore() } }
-                                    .foregroundStyle(Palette.accent).frame(maxWidth: .infinity, minHeight: 44)
+                                    .buttonStyle(CompactButtonStyle(wide: true))
                             } else if nextCursor != nil {
                                 ShowMoreButton(loading: loadingMore) { Task { await loadMore() } }.padding(.vertical, 12)
                             }

@@ -407,15 +407,7 @@ struct AdminEntry: View {
             }
         }
         .task(id: flow.app.userID) {
-            do {
-                _ = try await flow.app.submissions.queue(status: .pending, cursor: nil)
-                allowed = true
-            } catch let error as APIError {
-                // Moderation checks the role first: 503 means an administrator whose queue Catalog can't give yet.
-                allowed = error.status == 503 && error.code == "SERVICE_UNAVAILABLE"
-            } catch {
-                allowed = false
-            }
+            allowed = await flow.app.submissions.isAdministrator()
         }
     }
 }
@@ -624,8 +616,7 @@ struct AdminSubmissionView: View {
         } counter: { "\(reason.count) / 1000" }
         Text("Автор увидит причину в своей заявке.").font(.caption).foregroundStyle(ProfileColor.muted)
         Button("Отклонить заявку") { Task { await reject(submission) } }
-            .font(.subheadline.weight(.semibold)).foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 50)
-            .background(Palette.rust, in: RoundedRectangle(cornerRadius: 13)).buttonStyle(.plain).disabled(busy)
+            .buttonStyle(DangerButtonStyle()).disabled(busy)
             .accessibilityIdentifier("admin.rejectSubmit")
         Button("Отмена") { rejecting = false }.buttonStyle(SoftButtonStyle())
     }

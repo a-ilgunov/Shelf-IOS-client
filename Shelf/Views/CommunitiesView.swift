@@ -57,7 +57,7 @@ struct CommunitiesView: View {
                         case .failed:
                             Text("Не удалось загрузить сообщества.").font(.footnote).padding(.top, 16)
                             Button("Повторить") { reload(from: requestCursor) }
-                                .foregroundStyle(Palette.accent).frame(minHeight: 44)
+                                .buttonStyle(CompactButtonStyle(padding: 0))
                         case .unavailable:
                             Text("Список сообществ скрыт настройками приватности").font(.subheadline).foregroundStyle(ProfileColor.muted)
                                 .multilineTextAlignment(.center).padding(.top, area.size.height * 0.28)

@@ -109,7 +109,9 @@ final class ShelfCommunityTests: XCTestCase {
 
         tap("post.menu")
         app.buttons["Удалить публикацию"].tap()
-        tap("confirm")
+        // The edge of the button, not its text: the whole button must react.
+        XCTAssertTrue(app.buttons["confirm"].waitForExistence(timeout: 5))
+        app.buttons["confirm"].coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
         see("Публикация удалена")
         see("Вы — владелец")
     }

@@ -236,10 +236,7 @@ struct ConfirmDialog: ViewModifier {
                         if let message { Text(message).font(.subheadline).foregroundStyle(ProfileColor.muted) }
                         // The action runs first: closing resets the state that tells it what to delete.
                         Button(confirm) { action(); isPresented = false }
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(Palette.rust, in: RoundedRectangle(cornerRadius: 13))
-                            .accessibilityIdentifier("confirm")
+                            .buttonStyle(DangerButtonStyle(height: 48)).accessibilityIdentifier("confirm")
                         Button(cancel) { isPresented = false }.buttonStyle(SoftButtonStyle(height: 48))
                     }
                     .padding(22).background(ProfileColor.background, in: RoundedRectangle(cornerRadius: 22))

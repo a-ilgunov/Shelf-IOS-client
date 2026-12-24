@@ -93,10 +93,8 @@ struct CommunityFormView: View {
                 .accessibilityIdentifier("delete.confirmation")
             if let error { ErrorBox(text: error) }
             Button("Удалить сообщество") { Task { await delete() } }
-                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .background(confirmation.trimmed == community.name ? Palette.rust : ShelfColor.disabled, in: RoundedRectangle(cornerRadius: 13))
-                .buttonStyle(.plain).disabled(confirmation.trimmed != community.name || busy)
+                .buttonStyle(DangerButtonStyle(color: confirmation.trimmed == community.name ? Palette.rust : ShelfColor.disabled))
+                .disabled(confirmation.trimmed != community.name || busy)
                 .accessibilityIdentifier("delete.submit")
         }
         .padding(.top, 12)

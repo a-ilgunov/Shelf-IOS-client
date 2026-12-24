@@ -42,6 +42,24 @@ final class ShelfStandTests: XCTestCase {
         add(shot)
     }
 
+    /// Signs in on the simulator for a manual check and leaves the session saved («Запомнить меня» is on by default):
+    /// `TEST_RUNNER_SHELF_SIGN_IN=login:password`.
+    func testSignInForManualCheck() throws {
+        guard let pair = ProcessInfo.processInfo.environment["SHELF_SIGN_IN"], let colon = pair.firstIndex(of: ":") else {
+            throw XCTSkip("SHELF_SIGN_IN is not set")
+        }
+        tap("tab.TabProfile")
+        if app.buttons["profile.menu"].waitForExistence(timeout: 3) {
+            tap("profile.menu")
+            tap("logout")
+        }
+        type(String(pair[..<colon]), into: "login")
+        tap("password.visibility")
+        type(String(pair[pair.index(after: colon)...]), into: "password")
+        tap("submit")
+        see("Ваш профиль")
+    }
+
     func testCollectionsOnTheStand() {
         tap("tab.TabProfile")
         if app.buttons["logout"].exists || app.buttons["profile.menu"].exists {

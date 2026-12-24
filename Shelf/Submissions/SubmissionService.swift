@@ -65,6 +65,8 @@ protocol SubmissionService: AnyObject {
     /// Throws `APIError` 403 `FORBIDDEN` for anyone but a platform administrator.
     func queue(status: SubmissionStatus, cursor: String?) async throws -> SubmissionsPage
     func decide(_ id: String, _ decision: SubmissionDecision) async throws -> DecisionResult
+    /// True for a platform administrator: Moderation answers 403 to everyone else before anything can fail.
+    func isAdministrator() async -> Bool
     /// A submission from the last loaded queue: Moderation has no endpoint for a single one.
     func queueItem(_ id: String) -> CatalogSubmission?
 }
@@ -142,6 +144,19 @@ final class RemoteSubmissionService: SubmissionService {
     }
 
     func queueItem(_ id: String) -> CatalogSubmission? { queued[id] }
+
+    func isAdministrator() async -> Bool {
+        let request = APIRequest("GET", "moderation/catalog-submissions", query: [.init(name: "limit", value: "1")], auth: .required).silent()
+        do {
+            try await moderation.send(request)
+            return true
+        } catch let error as APIError {
+            // 503: the role was accepted, only Catalog can't give the queue yet.
+            return error.status == 503 && error.code == "SERVICE_UNAVAILABLE"
+        } catch {
+            return false
+        }
+    }
 
     /// A02 `POST /moderation/catalog-submissions/{id}/decision`. Moderation answers 202 while Catalog is still
     /// applying the decision; repeating the same decision is safe and returns the result.
@@ -246,6 +261,8 @@ final class MockSubmissionService: SubmissionService {
     }
 
     func queueItem(_ id: String) -> CatalogSubmission? { items.first { $0.id == id } }
+
+    func isAdministrator() async -> Bool { session.userID == "anna" }
 
     func decide(_ id: String, _ decision: SubmissionDecision) async throws -> DecisionResult {
         guard try viewer() == "anna" else { throw APIError(status: 403, code: "FORBIDDEN", message: "Недостаточно прав") }

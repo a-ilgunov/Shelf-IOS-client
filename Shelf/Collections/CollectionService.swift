@@ -6,7 +6,7 @@ struct ShelfCollection: Identifiable, Hashable {
     var ownerName: String?
     var name: String
     var description: String?
-    let createdAt: Date
+    var createdAt: Date?
     /// Sent only to the owner.
     var visibility: CollectionVisibility?
     var itemCount: Int?
@@ -63,44 +63,84 @@ protocol CollectionService: AnyObject {
     func clearRating(objectID: String) async throws                                                       // L12
 }
 
-/// Collection Service over HTTP. Until the service is deployed, its session is routed to
-/// `CollectionStubProtocol`, which answers with the agreed test responses.
+/// Collection Service over HTTP. With test data (`ShelfMocks`) or `ShelfCollectionServiceReady` off, its session is
+/// routed to `CollectionStubProtocol`, which answers with the agreed test responses.
 @MainActor
 final class RemoteCollectionService: CollectionService {
     private let client: APIClient
     private let catalog: CatalogService
+    /// Collection Service sends only `owner_id`; the page shows the owner's name from User Service.
+    private let ownerName: (String) async -> String?
+    /// The signed-in user, whose collections are searched for an object.
+    private let viewer: () -> String?
+    /// Own collections that hold an object. `ObjectInteraction` in the contract has no such list, so the client
+    /// finds it in the collections themselves and keeps it current after adding and removing.
+    private var memberships: [String: [String]] = [:]
 
-    init(client: APIClient, catalog: CatalogService) {
+    init(client: APIClient, catalog: CatalogService, viewer: @escaping () -> String? = { nil },
+         ownerName: @escaping (String) async -> String? = { _ in nil }) {
         self.client = client
         self.catalog = catalog
+        self.viewer = viewer
+        self.ownerName = ownerName
+    }
+
+    /// Own collections holding the object, page by page; nil when they can't be read.
+    private func collectionsHolding(_ objectID: String) async -> [String]? {
+        if let known = memberships[key(objectID)] { return known }
+        guard let owner = viewer(), let own = try? await collections(ownerID: owner, cursor: nil, limit: 100) else { return nil }
+        var found: [String] = []
+        for collection in own.items where collection.itemCount != 0 {
+            var cursor: String?
+            repeat {
+                guard let page = try? await self.collection(id: collection.id, query: nil, cursor: cursor) else { return nil }
+                if page.items.contains(where: { $0.objectID == objectID }) { found.append(collection.id); break }
+                cursor = page.nextCursor
+            } while cursor != nil
+        }
+        memberships[key(objectID)] = found
+        return found
+    }
+
+    /// Per user, so that another account never sees these lists.
+    private func key(_ objectID: String) -> String { (viewer() ?? "-") + "|" + objectID }
+
+    private func withMemberships(_ dto: InteractionDTO) async -> ObjectInteraction {
+        var model = dto.model
+        if model.collectionIDs == nil { model.collectionIDs = await collectionsHolding(model.objectID) }
+        return model
     }
 
     // MARK: DTOs (snake_case on the wire)
 
+    /// Collection Service sends numeric ids and cursors and names the count `items_count`; the agreed test
+    /// responses use strings, `item_count` and an `owner` object. Both are accepted.
     struct CollectionDTO: Decodable {
         struct Owner: Decodable { let id: String; let username: String }
-        let id: String
+        let id: FlexibleID
         let ownerId: String?
         let owner: Owner?
         let name: String
         let description: String?
-        let createdAt: Date
+        let createdAt: Date?
         let visibility: CollectionVisibility?
         let itemCount: Int?
+        let itemsCount: Int?
 
         var model: ShelfCollection {
-            ShelfCollection(id: id, ownerID: ownerId ?? owner?.id ?? "", ownerName: owner?.username, name: name,
+            ShelfCollection(id: id.value, ownerID: ownerId ?? owner?.id ?? "", ownerName: owner?.username, name: name,
                             description: description?.nilIfBlank, createdAt: createdAt, visibility: visibility,
-                            itemCount: itemCount)
+                            itemCount: itemCount ?? itemsCount)
         }
         var preview: ProfileCollection {
-            ProfileCollection(id: id, name: name, date: createdAt, visibility: visibility, itemCount: itemCount)
+            ProfileCollection(id: id.value, name: name, date: createdAt ?? .distantPast, visibility: visibility,
+                              itemCount: itemCount ?? itemsCount)
         }
     }
 
     struct ItemDTO: Decodable {
-        let id: String
-        let objectId: FlexibleID
+        let id: FlexibleID
+        let objectId: FlexibleID?
         let object: RemoteCatalogService.ObjectDTO?
         let objectStatus: String?
         let status: String?
@@ -108,9 +148,28 @@ final class RemoteCollectionService: CollectionService {
 
         var model: CollectionItem {
             let state = CollectionObjectState(rawValue: objectStatus ?? "") ?? (object == nil ? .unavailable : .available)
-            return CollectionItem(id: id, objectID: objectId.value, object: object?.object, objectState: state,
-                                  status: status, rating: rating)
+            return CollectionItem(id: id.value, objectID: objectId?.value ?? object?.object.id ?? "", object: object?.object,
+                                  objectState: state, status: status, rating: rating)
         }
+    }
+
+    /// Items of a collection: a page `{items, next_cursor}` nested in the collection, or the agreed flat list.
+    struct ItemsDTO: Decodable {
+        let items: [ItemDTO]
+        let nextCursor: FlexibleID?
+
+        init(from decoder: Decoder) throws {
+            if let flat = try? [ItemDTO](from: decoder) {
+                items = flat
+                nextCursor = nil
+                return
+            }
+            let page = try decoder.container(keyedBy: CodingKeys.self)
+            items = try page.decode([ItemDTO].self, forKey: .items)
+            nextCursor = try page.decodeIfPresent(FlexibleID.self, forKey: .nextCursor)
+        }
+
+        private enum CodingKeys: String, CodingKey { case items, nextCursor }
     }
 
     struct InteractionDTO: Decodable {
@@ -126,25 +185,26 @@ final class RemoteCollectionService: CollectionService {
     // MARK: L01–L12
 
     func collections(ownerID: String, cursor: String?, limit: Int) async throws -> CollectionsPage {
-        struct Response: Decodable { let items: [CollectionDTO]; let nextCursor: String?; let total: Int? }
+        struct Response: Decodable { let items: [CollectionDTO]; let nextCursor: FlexibleID?; let total: Int? }
         var query = [URLQueryItem(name: "limit", value: String(limit))]
         if let cursor { query.append(.init(name: "cursor", value: cursor)) }
         let response: Response = try await client.send(APIRequest("GET", "users/\(ownerID)/collections", query: query))
-        return CollectionsPage(items: response.items.map(\.preview), total: response.total, nextCursor: response.nextCursor)
+        return CollectionsPage(items: response.items.map(\.preview), total: response.total, nextCursor: response.nextCursor?.value)
     }
 
     func collection(id: String, query: String?, cursor: String?) async throws -> CollectionContents {
         struct Response: Decodable {
-            let id: String
+            let id: FlexibleID
             let ownerId: String?
             let owner: CollectionDTO.Owner?
             let name: String
             let description: String?
-            let createdAt: Date
+            let createdAt: Date?
             let visibility: CollectionVisibility?
             let itemCount: Int?
-            let items: [ItemDTO]
-            let nextCursor: String?
+            let itemsCount: Int?
+            let items: ItemsDTO
+            let nextCursor: FlexibleID?
         }
         var items = [URLQueryItem(name: "limit", value: "20")]
         if let query, !query.isEmpty { items.append(.init(name: "q", value: query)) }
@@ -152,9 +212,11 @@ final class RemoteCollectionService: CollectionService {
         let response: Response = try await client.send(APIRequest("GET", "collections/\(id)", query: items))
         let collection = CollectionDTO(id: response.id, ownerId: response.ownerId, owner: response.owner, name: response.name,
                                        description: response.description, createdAt: response.createdAt,
-                                       visibility: response.visibility, itemCount: response.itemCount)
-        return CollectionContents(collection: collection.model, items: response.items.map(\.model),
-                                  nextCursor: response.nextCursor)
+                                       visibility: response.visibility, itemCount: response.itemCount, itemsCount: response.itemsCount)
+        var model = collection.model
+        if model.ownerName == nil, !model.ownerID.isEmpty { model.ownerName = await ownerName(model.ownerID) }
+        return CollectionContents(collection: model, items: response.items.items.map(\.model),
+                                  nextCursor: (response.items.nextCursor ?? response.nextCursor)?.value)
     }
 
     func create(name: String, description: String?, visibility: CollectionVisibility, idempotencyKey: String) async throws -> ShelfCollection {
@@ -179,6 +241,7 @@ final class RemoteCollectionService: CollectionService {
 
     func delete(id: String) async throws {
         try await client.send(APIRequest("DELETE", "collections/\(id)", auth: .required))
+        memberships = memberships.mapValues { $0.filter { $0 != id } }
     }
 
     func addItem(collectionID: String, objectID: String, idempotencyKey: String) async throws -> CollectionItem {
@@ -186,23 +249,29 @@ final class RemoteCollectionService: CollectionService {
         let request = APIRequest("POST", "collections/\(collectionID)/items", auth: .required)
             .json(Body(objectId: objectID)).idempotent(idempotencyKey)
         let dto: ItemDTO = try await client.send(request)
-        return dto.model
+        let item = dto.model
+        if var known = memberships[key(item.objectID)], !known.contains(collectionID) {
+            known.append(collectionID)
+            memberships[key(item.objectID)] = known
+        }
+        return item
     }
 
     func removeItem(collectionID: String, itemID: String) async throws {
         try await client.send(APIRequest("DELETE", "collections/\(collectionID)/items/\(itemID)", auth: .required))
+        memberships = [:]
     }
 
     func interaction(objectID: String) async throws -> ObjectInteraction {
         let dto: InteractionDTO = try await client.send(APIRequest("GET", "users/me/objects/\(objectID)", auth: .required))
-        return dto.model
+        return await withMemberships(dto)
     }
 
     func setStatus(_ status: String, objectID: String) async throws -> ObjectInteraction {
         struct Body: Encodable { let status: String }
         let request = APIRequest("PUT", "users/me/objects/\(objectID)/status", auth: .required).json(Body(status: status))
         let dto: InteractionDTO = try await client.send(request)
-        return dto.model
+        return await withMemberships(dto)
     }
 
     func clearStatus(objectID: String) async throws {
@@ -213,7 +282,7 @@ final class RemoteCollectionService: CollectionService {
         struct Body: Encodable { let rating: Int }
         let request = APIRequest("PUT", "users/me/objects/\(objectID)/rating", auth: .required).json(Body(rating: rating))
         let dto: InteractionDTO = try await client.send(request)
-        return dto.model
+        return await withMemberships(dto)
     }
 
     func clearRating(objectID: String) async throws {

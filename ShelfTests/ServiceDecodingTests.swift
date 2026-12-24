@@ -209,6 +209,32 @@ final class ServiceDecodingTests: XCTestCase {
         XCTAssertTrue(FixtureProtocol.requests.contains { $0.url?.query?.contains("limit=2") == true })
     }
 
+    // MARK: Collection
+
+    func testCollectionServiceFormatWithNumericIDsAndNestedItems() async throws {
+        let object = #"{"id":7,"title":"Дюна","category_id":1,"image_url":null,"capabilities":{"supports_status":true,"allowed_statuses":["Читаю"]},"rating_summary":{"average":0,"count":1}}"#
+        FixtureProtocol.routes["GET /api/v1/users/u1/collections"] = (200, #"{"items":[{"id":3,"name":"Книги","visibility":"public","created_at":"2026-12-21T17:18:10.016792Z","items_count":2}],"next_cursor":4}"#)
+        FixtureProtocol.routes["GET /api/v1/collections/3"] = (200, #"{"id":3,"name":"Книги","description":null,"visibility":"public","owner_id":"u1","items":{"items":[{"id":11,"object":"# + object + #","status":"Читаю","rating":0}],"next_cursor":12}}"#)
+        FixtureProtocol.routes["GET /api/v1/users/u1"] = (200, #"{"id":"u1","username":"anna","is_private":false}"#)
+        let profiles = RemoteProfileService(users: client(), session: session)
+        let collections = RemoteCollectionService(client: client(), catalog: RemoteCatalogService(client: client())) {
+            try? await profiles.profile(id: $0).name
+        }
+
+        let page = try await collections.collections(ownerID: "u1", cursor: nil, limit: 20)
+        XCTAssertEqual(page.items.first?.id, "3")
+        XCTAssertEqual(page.items.first?.itemCount, 2, "items_count")
+        XCTAssertEqual(page.nextCursor, "4", "numeric cursor")
+
+        let contents = try await collections.collection(id: "3", query: nil, cursor: nil)
+        XCTAssertEqual(contents.collection.ownerName, "anna", "the owner's name comes from User Service")
+        XCTAssertEqual(contents.items.first?.id, "11")
+        XCTAssertEqual(contents.items.first?.objectID, "7", "the object id is taken from the object")
+        XCTAssertEqual(contents.items.first?.rating, 0)
+        XCTAssertEqual(contents.items.first?.status, "Читаю")
+        XCTAssertEqual(contents.nextCursor, "12")
+    }
+
     // MARK: Session
 
     func testServiceRejectingRenewedTokenKeepsTheSession() async throws {
@@ -235,5 +261,36 @@ final class ServiceDecodingTests: XCTestCase {
         FixtureProtocol.routes["POST /api/v1/auth/refresh"] = (401, #"{"error":{"code":"UNAUTHORIZED","message":"Сессия истекла"}}"#)
         _ = try? await catalog.send(APIRequest("GET", "catalog/submissions/me", auth: .required))
         XCTAssertNil(store.session, "a rejected refresh token ends the session")
+        XCTAssertTrue(store.expired, "and tells the app to say that the session expired")
     }
+
+    func testConnectionAndServiceProblemsAreAnnouncedUnlessSilent() async throws {
+        var announced: [APIError] = []
+        let observer = NotificationCenter.default.addObserver(forName: APIClient.problemNotification, object: nil, queue: nil) { note in
+            if let error = note.userInfo?["error"] as? APIError { announced.append(error) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let offline = URLSessionConfiguration.ephemeral
+        offline.protocolClasses = [OfflineProtocol.self]
+        let client = APIClient(baseURL: URL(string: "https://shelf.test/api/v1")!, sessionStore: session, configuration: offline)
+        _ = try? await client.send(APIRequest("GET", "feed"))
+        XCTAssertEqual(announced.last?.isTransport, true)
+
+        FixtureProtocol.routes["GET /api/v1/feed"] = (503, #"{"error":{"code":"SERVICE_UNAVAILABLE","message":"нет"}}"#)
+        _ = try? await self.client().send(APIRequest("GET", "feed"))
+        XCTAssertEqual(announced.last?.status, 503)
+        let count = announced.count
+        _ = try? await self.client().send(APIRequest("GET", "feed").silent())
+        FixtureProtocol.routes["GET /api/v1/feed"] = (404, #"{"error":{"code":"NOT_FOUND","message":"нет"}}"#)
+        _ = try? await self.client().send(APIRequest("GET", "feed"))
+        XCTAssertEqual(announced.count, count, "silent requests and ordinary errors like 404 are not announced")
+    }
+}
+
+/// Answers every request as if the device were offline.
+final class OfflineProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
+    override func stopLoading() {}
 }

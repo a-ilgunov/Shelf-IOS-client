@@ -229,8 +229,7 @@ private struct FriendsListContent: View {
                 .foregroundStyle(text == "Заявка больше не актуальна" ? Palette.ink : Palette.rust)
             if retry {
                 Button("Повторить") { revision += 1 }
-                    .font(.footnote.weight(.semibold)).padding(10)
-                    .background(ProfileColor.peach, in: RoundedRectangle(cornerRadius: 10))
+                    .buttonStyle(CompactButtonStyle(fill: ProfileColor.peach, font: .footnote.weight(.semibold), padding: 10, height: 36))
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }

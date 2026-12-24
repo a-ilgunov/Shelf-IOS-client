@@ -40,7 +40,10 @@ final class StandIntegrationTests: XCTestCase {
 
         let object = try await catalog.object(id: found.items[0].id)
         XCTAssertEqual(object.title, "Дюна")
-        XCTAssertEqual(object.rating, .summary(RatingSummary(average: nil, count: 0)), "no ratings yet, not 0.0")
+        // Other tests rate objects on the same stand, so only the rule is checked: no ratings means no average
+        // (not 0.0), and any rating, 0 included, gives one.
+        guard case .summary(let summary) = object.rating else { return XCTFail("Catalog shows the rating summary") }
+        XCTAssertEqual(summary.average == nil, summary.count == 0, "average \(String(describing: summary.average)), count \(summary.count)")
         do {
             _ = try await catalog.object(id: "999999")
             XCTFail("expected not found")
@@ -54,9 +57,8 @@ final class StandIntegrationTests: XCTestCase {
         let catalog = RemoteCatalogService(client: client(SessionStore(refreshBaseURL: nil, keychain: nil)))
         let categories = try await catalog.categories()
         let books = try XCTUnwrap(categories.first { $0.name == "Книги" })
-        XCTExpectFailure("Catalog Service does not fill capabilities in GET /catalog/categories yet") {
-            XCTAssertTrue(books.supportsStatus)
-        }
+        XCTAssertTrue(books.supportsStatus, "sections list their statuses")
+        XCTAssertTrue(books.allowedStatuses.contains("Прочитано"))
     }
 
     func testCommunityCreateAndSearchWithRealAccount() async throws {
@@ -143,6 +145,46 @@ final class StandIntegrationTests: XCTestCase {
         try await reader.leave(id: community.id)
         try await owner.deletePost(id: post.id)
         try await owner.delete(id: community.id)
+    }
+
+    func testCollectionsStatusesAndRatingsWithRealAccount() async throws {
+        let session = SessionStore(refreshBaseURL: gateway, keychain: nil)
+        let api = client(session)
+        let name = "col" + String(Int(Date().timeIntervalSince1970 * 1000) % 100_000_000)
+        try await RemoteAuthService(client: api, session: session)
+            .register(email: name + "@polka.test", username: name, password: "Polka2026Test", confirmation: "Polka2026Test")
+        let catalog = RemoteCatalogService(client: api)
+        let collections = RemoteCollectionService(client: api, catalog: catalog) { _ in name }
+        let sections = try await catalog.categories()
+        let books = try XCTUnwrap(sections.first { $0.name == "Книги" })
+        let shelf = try await catalog.objects(query: nil, categoryID: books.id, from: nil, limit: 20)
+        let book = try XCTUnwrap(shelf.items.first)
+
+        let created = try await collections.create(name: "Полка " + name, description: "Стенд", visibility: .public,
+                                                   idempotencyKey: UUID().uuidString)
+        let item = try await collections.addItem(collectionID: created.id, objectID: book.id, idempotencyKey: UUID().uuidString)
+        XCTAssertEqual(item.objectID, book.id)
+        let contents = try await collections.collection(id: created.id, query: nil, cursor: nil)
+        XCTAssertEqual(contents.collection.ownerName, name)
+        XCTAssertEqual(contents.items.map(\.objectID), [book.id])
+        let owner = try XCTUnwrap(session.userID)
+        let mine = try await collections.collections(ownerID: owner, cursor: nil, limit: 20)
+        XCTAssertEqual(mine.items.first?.itemCount, 1)
+
+        let status = try XCTUnwrap(books.allowedStatuses.first)
+        _ = try await collections.setStatus(status, objectID: book.id)
+        let rated = try await collections.setRating(0, objectID: book.id)
+        XCTAssertEqual(rated.rating, 0, "zero is a rating, not its absence")
+        XCTAssertEqual(rated.status, status)
+        let summary = try await catalog.object(id: book.id).rating
+        guard case .summary(let value) = summary else { return XCTFail("Catalog shows the average from Collection") }
+        XCTAssertGreaterThanOrEqual(value.count, 1)
+
+        let renamed = try await collections.update(id: created.id, name: "Новое имя", description: nil, visibility: nil)
+        XCTAssertEqual(renamed.name, "Новое имя")
+        try await collections.clearRating(objectID: book.id)
+        try await collections.removeItem(collectionID: created.id, itemID: item.id)
+        try await collections.delete(id: created.id)
     }
 }
 
