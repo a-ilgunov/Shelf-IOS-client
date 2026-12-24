@@ -65,7 +65,7 @@ struct CommunityFormView: View {
         if let error { ErrorBox(text: error).accessibilityIdentifier("community.error") }
         FormField(title: "Название сообщества", required: true, error: nameError) {
             TextField("", text: $name, prompt: Text("Введите название (3–64 символа)").foregroundColor(ProfileColor.muted))
-                .accessibilityIdentifier("community.nameField")
+                .autocorrectionDisabled().accessibilityIdentifier("community.nameField")
         } counter: { "\(name.count) / 64" }
         .onChange(of: name) { nameError = nil }
         Text("Кто может публиковать *").font(.subheadline.weight(.medium))
@@ -90,7 +90,7 @@ struct CommunityFormView: View {
                 .font(.subheadline).padding(14)
                 .background(ShelfColor.card, in: RoundedRectangle(cornerRadius: 14))
                 .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(ProfileColor.line) }
-                .accessibilityIdentifier("delete.confirmation")
+                .autocorrectionDisabled().accessibilityIdentifier("delete.confirmation")
             if let error { ErrorBox(text: error) }
             Button("Удалить сообщество") { Task { await delete() } }
                 .buttonStyle(DangerButtonStyle(color: confirmation.trimmed == community.name ? Palette.rust : ShelfColor.disabled))

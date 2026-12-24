@@ -89,6 +89,8 @@ enum ProfileError: LocalizedError, Equatable {
 enum FriendsList: Equatable {
     case friends(userID: String)
     case incoming, outgoing
+    /// Users blocked by the signed-in user.
+    case blocked
 }
 
 struct FriendsPage {
@@ -111,12 +113,16 @@ struct UserProfile: Identifiable {
     let bio: String
     /// True when the profile is closed to the viewer: only the name and avatar are public.
     var isPrivate = false
-    /// Nil when the section is hidden by privacy or its service has no endpoint yet.
+    /// Nil when the section is hidden by privacy or is listed in `unavailable`.
     let friends: ProfileSection<ProfileContact>?
     let communities: ProfileSection<Community>?
     let collections: ProfileSection<ProfileCollection>?
     var relationship: ProfileRelationship
+    /// Sections that failed to load, as opposed to the ones hidden by privacy.
+    var unavailable: Set<ProfilePart> = []
 }
+
+enum ProfilePart { case friends, communities, collections }
 
 @MainActor
 protocol ProfileService: AnyObject {

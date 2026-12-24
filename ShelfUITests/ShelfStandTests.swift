@@ -57,6 +57,8 @@ final class ShelfStandTests: XCTestCase {
         tap("password.visibility")
         type(String(pair[pair.index(after: colon)...]), into: "password")
         tap("submit")
+        XCTAssertTrue(app.buttons["feed.catalog"].waitForExistence(timeout: 10))
+        tap("tab.TabProfile")
         see("Ваш профиль")
     }
 
@@ -76,6 +78,8 @@ final class ShelfStandTests: XCTestCase {
         tap("confirmation.visibility")
         type("Polka2026Test", into: "confirmation")
         app.buttons.matching(NSPredicate(format: "label == 'Зарегистрироваться'")).element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["feed.catalog"].waitForExistence(timeout: 10))
+        tap("tab.TabProfile")
         see("Ваш профиль")
         capture("s1-profile")
 

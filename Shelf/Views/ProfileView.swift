@@ -70,7 +70,7 @@ struct ProfileView<Actions: View>: View {
                 }
             }
         } else {
-            hiddenNote("Список друзей скрыт настройками приватности")
+            missingSection(.friends, hidden: "Список друзей скрыт настройками приватности", failed: "Не удалось загрузить список друзей")
         }
         divider
         Button {
@@ -89,7 +89,7 @@ struct ProfileView<Actions: View>: View {
                 }
             }
         } else {
-            hiddenNote("Список сообществ скрыт настройками приватности")
+            missingSection(.communities, hidden: "Список сообществ скрыт настройками приватности", failed: "Не удалось загрузить список сообществ")
         }
         divider
         Button {
@@ -106,12 +106,19 @@ struct ProfileView<Actions: View>: View {
                 }
             }
         } else {
-            hiddenNote("Список коллекций недоступен")
+            missingSection(.collections, hidden: "Список коллекций недоступен", failed: "Не удалось загрузить список коллекций")
         }
     }
 
-    private func hiddenNote(_ text: String) -> some View {
-        Text(text).font(.footnote).foregroundStyle(ProfileColor.muted).padding(.vertical, 4)
+    private func missingSection(_ part: ProfilePart, hidden: String, failed: String) -> some View {
+        let unavailable = profile.unavailable.contains(part)
+        return HStack(spacing: 12) {
+            Text(unavailable ? failed : hidden).font(.footnote).foregroundStyle(ProfileColor.muted)
+            if unavailable {
+                Button("Повторить") { flow.app.dataChanged() }
+                    .buttonStyle(CompactButtonStyle(font: .footnote.weight(.semibold), padding: 4, height: 36))
+            }
+        }.padding(.vertical, 4)
     }
 
     private var topBar: some View {
@@ -127,6 +134,8 @@ struct ProfileView<Actions: View>: View {
             Spacer()
             if isOwner {
                 Menu {
+                    Button("Заблокированные пользователи", systemImage: "nosign") { flow.show(.blockedUsers) }
+                        .accessibilityIdentifier("profile.blocked")
                     Button("Выйти", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive,
                            action: flow.signOut).accessibilityIdentifier("logout")
                 } label: {

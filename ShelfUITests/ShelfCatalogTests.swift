@@ -100,7 +100,10 @@ final class ShelfCatalogTests: XCTestCase {
     }
 
     func testCollectionLifecycle() {
+        tap("tab.TabProfile")
         tap("submit")
+        XCTAssertTrue(app.buttons["feed.catalog"].waitForExistence(timeout: 5))
+        tap("tab.TabProfile")
         see("Ваш профиль")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Коллекции'")).firstMatch.tap()
         see("Ваши коллекции")

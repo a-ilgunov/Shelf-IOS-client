@@ -86,6 +86,8 @@ private struct FriendsListContent: View {
     @State private var hidden = false
     @State private var actionError: String?
     @State private var removing: ProfileContact?
+    /// Blocking keeps the friendship (#18686, 5), so blocked friends stay in the list with a mark.
+    @State private var blocked: Set<String> = []
 
     private var list: FriendsList {
         switch tab {
@@ -166,7 +168,13 @@ private struct FriendsListContent: View {
                     .accessibilityHidden(true)
             }
             if tab == .friends {
-                Text(contact.name).font(.subheadline.weight(.medium))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(contact.name).font(.subheadline.weight(.medium))
+                    if blocked.contains(contact.id) {
+                        Label("Заблокирован", systemImage: "nosign").font(.caption).foregroundStyle(ProfileColor.muted)
+                            .accessibilityIdentifier("friends.blocked." + contact.id)
+                    }
+                }
                 Spacer()
                 if isOwner { Image(systemName: "chevron.right").font(.footnote).foregroundStyle(ProfileColor.muted) }
             } else {
@@ -267,6 +275,7 @@ private struct FriendsListContent: View {
         let cursor = requestCursor
         do {
             let page = try await flow.profiles.friendsPage(list, cursor: cursor)
+            if isOwner, tab == .friends, cursor == nil { await loadBlocked() }
             try Task.checkCancellation()
             if cursor == nil {
                 contacts = page.contacts
@@ -285,6 +294,19 @@ private struct FriendsListContent: View {
             loadFailed = true
         }
         loading = false
+    }
+
+    /// Without the marks the list is still useful, so a failure here is not shown.
+    @MainActor private func loadBlocked() async {
+        var ids: Set<String> = []
+        var cursor: String?
+        for _ in 0..<10 {
+            guard let page = try? await flow.profiles.friendsPage(.blocked, cursor: cursor) else { return }
+            ids.formUnion(page.contacts.map(\.id))
+            cursor = page.nextCursor
+            if cursor == nil { break }
+        }
+        blocked = ids
     }
 
     @MainActor private func perform(_ action: ProfileAction, id: String) async {

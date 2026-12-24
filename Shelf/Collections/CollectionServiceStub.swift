@@ -394,7 +394,7 @@ final class CollectionBackendStub {
 
     private func paginate<T>(_ items: [T], query: [String: String]) throws -> ([T], String?) {
         let limit = Int(query["limit"] ?? "20") ?? -1
-        guard (1...20).contains(limit) else { throw Failure(Self.error(400, "INVALID_LIMIT", "limit должен быть от 1 до 20")) }
+        guard (1...100).contains(limit) else { throw Failure(Self.error(400, "INVALID_LIMIT", "limit должен быть от 1 до 100")) }
         var start = 0
         if let cursor = query["cursor"] {
             guard let data = Data(base64Encoded: cursor), let text = String(data: data, encoding: .utf8),

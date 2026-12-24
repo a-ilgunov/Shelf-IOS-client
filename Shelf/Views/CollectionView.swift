@@ -12,6 +12,8 @@ struct CollectionView: View {
     @State private var collection: ShelfCollection?
     @State private var items: [CollectionItem] = []
     @State private var next: String?
+    /// Objects in the whole collection; a search does not change it.
+    @State private var itemCount: Int?
     @State private var categories: [CatalogCategory] = []
     @State private var query = ""
     @State private var loadingMore = false
@@ -74,7 +76,7 @@ struct CollectionView: View {
             if let description = collection.description {
                 Text(description).font(.subheadline).foregroundStyle(ProfileColor.muted).fixedSize(horizontal: false, vertical: true)
             }
-            Text(Format.objects(collection.itemCount ?? items.count)).font(.footnote).foregroundStyle(ProfileColor.muted)
+            if let count = itemCount { Text(Format.objects(count)).font(.footnote).foregroundStyle(ProfileColor.muted) }
         }
         .padding(.top, -6)
         SearchField(text: $query, prompt: "Поиск объектов по названию", id: "collection.search")
@@ -194,9 +196,11 @@ struct CollectionView: View {
             collection = loaded.collection
             items = loaded.items
             next = loaded.nextCursor
+            if let count = loaded.collection.itemCount { itemCount = count } else if search.isEmpty { itemCount = nil }
             moreFailed = false
             state = .loaded
-        } catch let error as APIError where error.status == 404 {
+        // 403: the requirements show a closed collection the same way as a missing one.
+        } catch let error as APIError where error.status == 404 || error.status == 403 {
             state = .notFound
         } catch {
             if !Task.isCancelled, collection == nil || state != .loaded { state = .failed }
@@ -272,6 +276,7 @@ struct CollectionFormView: View {
     @State private var original: ShelfCollection?
     @State private var nameError: String?
     @State private var descriptionError: String?
+    @State private var missing = false
     @State private var visibilityError: String?
     @State private var failure: String?
     @State private var loadFailed = false
@@ -288,6 +293,8 @@ struct CollectionFormView: View {
             }
             if loadFailed {
                 ErrorBox(text: "Не удалось загрузить данные коллекции. Попробуйте позже") { Task { await load() } }
+            } else if missing {
+                StateMessage(icon: "folder", text: "Коллекция не найдена", action: ("Назад", flow.back))
             } else if !isCreating && original == nil {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
             } else {
@@ -334,10 +341,8 @@ struct CollectionFormView: View {
             original = contents.collection
             name = contents.collection.name
             description = contents.collection.description ?? ""
-        } catch let error as APIError where error.status == 404 {
-            failure = "Коллекция не найдена"
-            original = nil
-            loadFailed = false
+        } catch let error as APIError where error.status == 404 || error.status == 403 {
+            missing = true
         } catch {
             loadFailed = true
         }
@@ -473,7 +478,7 @@ struct CollectionAccessView: View {
             let contents = try await flow.app.collections.collection(id: collectionID, query: nil, cursor: nil)
             collection = contents.collection
             selection = contents.collection.visibility ?? .private
-        } catch let error as APIError where error.status == 404 {
+        } catch let error as APIError where error.status == 404 || error.status == 403 {
             loadError = "Коллекция не найдена"
         } catch {
             loadError = "Не удалось загрузить настройки доступа. Попробуйте позже"

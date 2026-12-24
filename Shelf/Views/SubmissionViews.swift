@@ -78,6 +78,8 @@ struct SuggestObjectView: View {
     @State private var error: String?
     @State private var sending = false
     @State private var sent: CatalogSubmission?
+    /// The last attempt whose result is unknown: the answer was lost, but the submission may have been saved.
+    @State private var unconfirmed: (request: NewSubmission, time: Date)?
 
     var body: some View {
         PageColumn {
@@ -170,6 +172,21 @@ struct SuggestObjectView: View {
         if otherSection { request.categoryID = nil } else { request.proposedCategoryName = nil }
         sending = true
         defer { sending = false }
+        let started = Date()
+        if let unconfirmed, unconfirmed.request.sameContent(as: request) {
+            request.idempotencyKey = unconfirmed.request.idempotencyKey
+            // Catalog does not check the key yet, so look for the submission before sending it again.
+            if let saved = try? await flow.app.submissions.mySubmissions().first(where: {
+                $0.title == title && $0.status == .pending && $0.createdAt > unconfirmed.time.addingTimeInterval(-120)
+            }) {
+                sent = saved
+                flow.app.dataChanged()
+                return
+            }
+        } else {
+            request.idempotencyKey = UUID().uuidString
+            unconfirmed = nil
+        }
         do {
             sent = try await flow.app.submissions.submit(request)
             flow.app.dataChanged()
@@ -180,9 +197,18 @@ struct SuggestObjectView: View {
             })
             error = api.message
         } catch {
-            self.error = (error as? APIError)?.isTransport == true ? "Нет соединения с сервером. Проверьте интернет и попробуйте снова"
+            let api = error as? APIError
+            if unconfirmed == nil, api == nil || api?.isTransport == true || (api?.status ?? 0) >= 500 { unconfirmed = (request, started) }
+            self.error = api?.isTransport == true ? "Нет соединения с сервером. Проверьте интернет и попробуйте снова"
                 : "Не удалось отправить заявку. Попробуйте позже"
         }
+    }
+}
+
+private extension NewSubmission {
+    func sameContent(as other: NewSubmission) -> Bool {
+        title.trimmed == other.title.trimmed && categoryID == other.categoryID && proposedCategoryName == other.proposedCategoryName
+            && description == other.description && image == other.image
     }
 }
 
@@ -662,7 +688,7 @@ struct AdminSubmissionView: View {
         } catch let api as APIError {
             error = switch api.code {
             case "DECISION_CONFLICT": "Заявка уже рассмотрена"
-            case "NOT_FOUND": "Заявка не найдена"
+            case "NOT_FOUND", "SUBMISSION_NOT_FOUND": "Заявка не найдена"
             case "FORBIDDEN": "Доступ закрыт. Этот раздел доступен только администратору платформы."
             case "INVALID_DECISION", "INVALID_JSON": "Проверьте раздел и причину решения"
             default: api.isTransport ? "Нет соединения с сервером. Проверьте интернет и попробуйте снова"

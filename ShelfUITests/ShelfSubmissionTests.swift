@@ -42,6 +42,9 @@ final class ShelfSubmissionTests: XCTestCase {
     private func signIn() {
         tap("tab.TabProfile")
         tap("submit")
+        // Signing in opens the feed.
+        XCTAssertTrue(app.buttons["feed.catalog"].waitForExistence(timeout: 5))
+        tap("tab.TabProfile")
         see("Anna")
     }
 

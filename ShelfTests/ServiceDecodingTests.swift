@@ -235,6 +235,53 @@ final class ServiceDecodingTests: XCTestCase {
         XCTAssertEqual(contents.nextCursor, "12")
     }
 
+    /// Collection Service sends no count with a collection: a longer one takes it from the owner's list.
+    func testCollectionCountAndRemovedDescription() async throws {
+        session.start(accessToken: "t", refreshToken: "r", expiresIn: 900, userID: "u1", remember: false)
+        let item = #"{"id":11,"object":{"id":7,"title":"Дюна","category_id":1},"status":null,"rating":null}"#
+        FixtureProtocol.routes["GET /api/v1/collections/3"] = (200, #"{"id":3,"name":"Книги","visibility":"public","owner_id":"u1","items":{"items":["# + item + #"],"next_cursor":12}}"#)
+        FixtureProtocol.routes["GET /api/v1/users/u1/collections"] = (200, #"{"items":[{"id":3,"name":"Книги","items_count":45}],"next_cursor":null}"#)
+        FixtureProtocol.routes["PATCH /api/v1/collections/3"] = (200, #"{"id":3,"name":"Книги","description":"","visibility":"public","owner_id":"u1"}"#)
+        let collections = RemoteCollectionService(client: client(), catalog: RemoteCatalogService(client: client()))
+        let long = try await collections.collection(id: "3", query: nil, cursor: nil)
+        XCTAssertEqual(long.collection.itemCount, 45, "not the number of loaded cards")
+        let search = try await collections.collection(id: "3", query: "дю", cursor: nil)
+        XCTAssertNil(search.collection.itemCount, "found objects are not the size of the collection")
+        FixtureProtocol.routes["GET /api/v1/collections/3"] = (200, #"{"id":3,"name":"Книги","visibility":"public","owner_id":"u1","items":{"items":["# + item + #"],"next_cursor":null}}"#)
+        let short = try await collections.collection(id: "3", query: nil, cursor: nil)
+        XCTAssertEqual(short.collection.itemCount, 1)
+        let updated = try await collections.update(id: "3", name: nil, description: .some(nil), visibility: nil)
+        XCTAssertNil(updated.description)
+    }
+
+    // MARK: Profile sections
+
+    func testFailedSectionIsNotShownAsHidden() async throws {
+        session.start(accessToken: "t", refreshToken: "r", expiresIn: 900, userID: "u1", remember: false)
+        FixtureProtocol.routes["GET /users/me"] = (200, #"{"id":"u1","username":"anna","friends_count":2}"#)
+        FixtureProtocol.routes["GET /users/me/friends"] = (500, #"{"error":{"code":"INTERNAL_SERVER_ERROR","message":"нет"}}"#)
+        let profile = try await RemoteProfileService(users: client("https://shelf.test"), session: session).myProfile()
+        XCTAssertNil(profile.friends)
+        XCTAssertEqual(profile.unavailable, [.friends])
+    }
+
+    func testBlockedUsersPage() async throws {
+        session.start(accessToken: "t", refreshToken: "r", expiresIn: 900, userID: "u1", remember: false)
+        FixtureProtocol.routes["GET /users/me/blocks"] = (200, #"{"items":[{"id":"u2","username":"ilya","avatar_url":null}],"next_cursor":"b2"}"#)
+        let page = try await RemoteProfileService(users: client("https://shelf.test"), session: session).friendsPage(.blocked, cursor: nil)
+        XCTAssertEqual(page.contacts.map(\.name), ["ilya"])
+        XCTAssertEqual(page.nextCursor, "b2")
+    }
+
+    // MARK: Text
+
+    func testOnlyWebAddressesBecomeLinks() {
+        let text = "Читайте https://shelf.test/a?b=1, пишите на a@b.ru или example.com"
+        let linked = Format.linked(text)
+        XCTAssertEqual(String(linked.characters), text, "the text itself does not change")
+        XCTAssertEqual(linked.runs.compactMap(\.link).map(\.absoluteString), ["https://shelf.test/a?b=1"])
+    }
+
     // MARK: Session
 
     func testServiceRejectingRenewedTokenKeepsTheSession() async throws {

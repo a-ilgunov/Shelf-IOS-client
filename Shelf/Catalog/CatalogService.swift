@@ -58,7 +58,8 @@ enum CatalogError: Error, Equatable { case objectNotFound }
 @MainActor
 final class RemoteCatalogService: CatalogService {
     private let client: APIClient
-    private var cachedCategories: [CatalogCategory]?
+    /// Kept for half a minute: an approved submission may add a section while the app is open.
+    private var cachedCategories: (items: [CatalogCategory], time: Date)?
     /// Catalog pages by number and always returns 20 objects per page.
     private let serverPageSize = 20
 
@@ -114,14 +115,14 @@ final class RemoteCatalogService: CatalogService {
     }
 
     func categories() async throws -> [CatalogCategory] {
-        if let cachedCategories { return cachedCategories }
+        if let cachedCategories, Date().timeIntervalSince(cachedCategories.time) < 30 { return cachedCategories.items }
         struct Response: Decodable { let items: [CategoryDTO] }
         let response: Response = try await client.send(APIRequest("GET", "catalog/categories", auth: .none))
         let categories = response.items.map {
             CatalogCategory(id: $0.id.value, name: $0.name, supportsStatus: $0.capabilities?.supportsStatus ?? false,
                             allowedStatuses: $0.capabilities?.allowedStatuses ?? [])
         }
-        cachedCategories = categories
+        cachedCategories = (categories, Date())
         return categories
     }
 

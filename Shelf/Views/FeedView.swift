@@ -97,7 +97,7 @@ struct FeedView: View {
                 Text("Лента пуста.").font(.title3.weight(.semibold))
                 Text("Подпишитесь на сообщества или добавьте объекты в коллекции, чтобы здесь появились публикации")
                     .font(.subheadline).foregroundStyle(ProfileColor.muted).multilineTextAlignment(.center)
-                Button("Найти сообщества") { flow.show(.search) }.buttonStyle(PrimaryButtonStyle()).frame(maxWidth: 200)
+                Button("Найти сообщества") { flow.show(.searchCommunities) }.buttonStyle(PrimaryButtonStyle()).frame(maxWidth: 200)
             }
             .frame(maxWidth: .infinity).padding(.top, 50).accessibilityIdentifier("feed.empty")
         } else {
@@ -106,6 +106,8 @@ struct FeedView: View {
     }
 
     private func load(reset: Bool) async {
+        // "Повторить" after a failed refresh of a fully loaded list has no cursor and starts over.
+        let reset = reset || (feed.failed && feed.cursor == nil)
         guard reset || (feed.cursor != nil && !feed.loading) else { return }
         // Only "show more" shows the loading row; a refresh keeps the list as it is until the new page comes.
         if !reset { feed.loading = true }

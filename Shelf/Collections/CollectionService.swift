@@ -215,8 +215,24 @@ final class RemoteCollectionService: CollectionService {
                                        visibility: response.visibility, itemCount: response.itemCount, itemsCount: response.itemsCount)
         var model = collection.model
         if model.ownerName == nil, !model.ownerID.isEmpty { model.ownerName = await ownerName(model.ownerID) }
+        if model.itemCount == nil, query?.isEmpty != false, cursor == nil {
+            // L03 has no count; the owner's list has it. Not needed when the whole collection fits on one page.
+            model.itemCount = (response.items.nextCursor ?? response.nextCursor) == nil ? response.items.items.count
+                : await itemCount(of: model)
+        }
         return CollectionContents(collection: model, items: response.items.items.map(\.model),
                                   nextCursor: (response.items.nextCursor ?? response.nextCursor)?.value)
+    }
+
+    private func itemCount(of collection: ShelfCollection) async -> Int? {
+        var cursor: String?
+        for _ in 0..<5 {
+            guard let page = try? await collections(ownerID: collection.ownerID, cursor: cursor, limit: 100) else { return nil }
+            if let found = page.items.first(where: { $0.id == collection.id }) { return found.itemCount }
+            cursor = page.nextCursor
+            if cursor == nil { return nil }
+        }
+        return nil
     }
 
     func create(name: String, description: String?, visibility: CollectionVisibility, idempotencyKey: String) async throws -> ShelfCollection {
@@ -231,7 +247,8 @@ final class RemoteCollectionService: CollectionService {
         // PATCH: absent keys stay unchanged, an explicit null clears the description.
         var body: [String: Any] = [:]
         if let name { body["name"] = name }
-        if let description { body["description"] = description ?? NSNull() }
+        // Collection Service reads null as "not changed", so an empty string removes the description.
+        if let description { body["description"] = description ?? "" }
         if let visibility { body["visibility"] = visibility.rawValue }
         var request = APIRequest("PATCH", "collections/\(id)", auth: .required)
         request.body = try JSONSerialization.data(withJSONObject: body)

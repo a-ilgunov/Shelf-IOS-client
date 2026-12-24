@@ -159,6 +159,8 @@ struct CommunityView: View {
     }
 
     private func loadPosts(reset: Bool) async {
+        // "Повторить" after a failed refresh of a fully loaded list has no cursor and starts over.
+        let reset = reset || (posts.failed && posts.cursor == nil)
         guard reset || (posts.cursor != nil && !posts.loading) else { return }
         // Only "show more" shows the loading row; a refresh keeps the list as it is until the new page comes.
         if !reset { posts.loading = true }

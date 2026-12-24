@@ -48,6 +48,9 @@ final class ShelfCommunityTests: XCTestCase {
     private func signIn() {
         tap("tab.TabProfile")
         tap("submit")
+        // Signing in opens the feed.
+        XCTAssertTrue(app.buttons["feed.catalog"].waitForExistence(timeout: 5))
+        tap("tab.TabProfile")
         see("Anna")
     }
 
@@ -128,8 +131,15 @@ final class ShelfCommunityTests: XCTestCase {
         tap("community.save")
         see("Сообщество с таким названием уже существует")
         capture("68-create-errors")
-        element("community.nameField").tap()
-        element("community.nameField").typeText(" 2")
+        // iOS may select the unknown word on a second tap, so the whole name is typed again.
+        let nameField = element("community.nameField")
+        nameField.tap()
+        nameField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20))
+        if let left = nameField.value as? String, left.contains("Мир") || left.contains("книг") {
+            nameField.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            nameField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20))
+        }
+        nameField.typeText("Мир книгоманов 2")
         tap("policy.owner_only")
         tap("community.save")
         see("Сообщество создано")

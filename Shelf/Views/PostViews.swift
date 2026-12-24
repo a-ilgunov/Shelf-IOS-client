@@ -9,6 +9,25 @@ extension Format {
         return formatter
     }()
 
+    /// #18379, 5.1: http and https addresses open as links; everything else stays plain text.
+    static func linked(_ text: String) -> AttributedString {
+        guard text.localizedCaseInsensitiveContains("http"),
+              let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return AttributedString(text) }
+        var result = AttributedString()
+        var position = text.startIndex
+        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let url = match.url, let range = Range(match.range, in: text),
+                  text[range].lowercased().hasPrefix("http://") || text[range].lowercased().hasPrefix("https://") else { continue }
+            result += AttributedString(String(text[position..<range.lowerBound]))
+            var link = AttributedString(String(text[range]))
+            link.link = url
+            link.underlineStyle = .single
+            result += link
+            position = range.upperBound
+        }
+        return result + AttributedString(String(text[position...]))
+    }
+
     static func members(_ value: Int) -> String { count(value, "участник", "участника", "участников") }
 }
 
@@ -122,7 +141,13 @@ struct PostCard: View {
     var fullText = false
     var onDelete: () -> Void = {}
     @State private var expanded = false
+    @State private var overflows = false
+    /// Lists carry at most 300 characters of a post; the rest is read when the card is expanded.
+    @State private var wholeText: String?
+    @State private var loadingText = false
     @State private var showsImage = false
+
+    private var isShortened: Bool { !fullText && post.text.hasSuffix("...") && post.text.unicodeScalars.count >= 300 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -159,10 +184,22 @@ struct PostCard: View {
             }.buttonStyle(.plain).accessibilityIdentifier("post.author")
 
             if !post.text.isEmpty {
-                Text(post.text).font(.body).lineLimit(fullText || expanded ? nil : 6)
+                let text = Text(Format.linked(expanded ? wholeText ?? post.text : post.text)).font(.body)
+                text.lineLimit(fullText || expanded ? nil : 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if !fullText && !expanded && post.text.count > 280 {
-                    Button("Показать полностью") { expanded = true }.font(.footnote.weight(.medium)).foregroundStyle(Palette.accent)
+                    .background {
+                        // The second view is chosen only when the whole text does not fit into six lines.
+                        if !fullText && !expanded {
+                            ViewThatFits(in: .vertical) {
+                                text.frame(maxWidth: .infinity, alignment: .leading).hidden()
+                                Color.clear.onAppear { overflows = true }
+                            }
+                        }
+                    }
+                if !fullText && !expanded && (overflows || isShortened) {
+                    Button(loadingText ? "Загружаем…" : "Показать полностью") { Task { await expand() } }
+                        .font(.footnote.weight(.medium)).foregroundStyle(Palette.accent).disabled(loadingText)
+                        .accessibilityIdentifier("post.expand")
                 }
             }
             if let url = post.imageURL {
@@ -193,6 +230,20 @@ struct PostCard: View {
         .fullScreenCover(isPresented: $showsImage) {
             if let url = post.imageURL { FullImageView(url: url, caption: post.author.name) }
         }
+    }
+
+    private func expand() async {
+        if isShortened && wholeText == nil {
+            loadingText = true
+            defer { loadingText = false }
+            do {
+                wholeText = try await flow.app.communities.post(id: post.id).text
+            } catch {
+                flow.app.notify(CommunityMessages.text(for: error, fallback: "Не удалось загрузить текст публикации. Попробуйте позже"), error: true)
+                return
+            }
+        }
+        expanded = true
     }
 }
 

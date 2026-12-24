@@ -95,11 +95,17 @@ struct AuthView: View {
             flow.didSignIn()
         } catch let error as APIError where !error.fields.isEmpty {
             fieldErrors = error.fields
-            if !registering { password = "" }
+            clearPasswords()
         } catch {
             message = registering ? registrationMessage(error) : AuthMessages.login(error)
-            if !registering { password = "" }
+            clearPasswords()
         }
+    }
+
+    /// #17969, 4.3 and sign-in: passwords are typed again after every rejected attempt.
+    private func clearPasswords() {
+        password = ""
+        confirmation = ""
     }
 
     private func registrationMessage(_ error: Error) -> String {

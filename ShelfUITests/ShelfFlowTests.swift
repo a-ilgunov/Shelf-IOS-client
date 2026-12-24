@@ -8,6 +8,14 @@ final class ShelfFlowTests: XCTestCase {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "-ShelfMocks", "YES"]
         app.launch()
+        tap("tab.TabProfile")
+    }
+
+    /// Signing in opens the feed (#18383, 1.1); the profile is in its tab.
+    private func submitAndOpenProfile() {
+        tap("submit")
+        XCTAssertTrue(app.buttons["feed.catalog"].waitForExistence(timeout: 5))
+        tap("tab.TabProfile")
     }
 
     private func tap(_ button: String) {
@@ -39,13 +47,15 @@ final class ShelfFlowTests: XCTestCase {
         tap("password.visibility")
         XCTAssertTrue(app.textFields["password"].exists)
         tap("password.visibility")
-        tap("submit")
+        submitAndOpenProfile()
         see("Anna")
         app.terminate()
         app.launch()
+        XCTAssertTrue(app.buttons["feed.catalog"].waitForExistence(timeout: 5), "the app opens on the feed")
+        tap("tab.TabProfile")
         see("Вход")
         tap("Запомнить меня")
-        tap("submit")
+        submitAndOpenProfile()
         see("Anna")
         tap("tab.TabFeed")
         tap("tab.TabProfile")
@@ -56,7 +66,7 @@ final class ShelfFlowTests: XCTestCase {
     }
 
     func testOwnAndGuestProfiles() {
-        tap("submit")
+        submitAndOpenProfile()
         see("Anna")
         see("Ваш профиль")
         capture("11-own-profile")
@@ -76,6 +86,10 @@ final class ShelfFlowTests: XCTestCase {
         app.alerts.buttons["Заблокировать"].tap()
         XCTAssertFalse(app.buttons["Сообщение"].isEnabled)
         tap("Разблокировать")
+        see("У вас в друзьях")
+        tap("profile.friendRequest")
+        app.alerts.buttons["Удалить"].tap()
+        XCTAssertTrue(app.buttons["Добавить в друзья"].waitForExistence(timeout: 4))
         tap("profile.friendRequest")
         see("Заявка отправлена")
         XCTAssertTrue(app.buttons["profile.friendRequest"].label.contains("Отменить"))
@@ -104,8 +118,33 @@ final class ShelfFlowTests: XCTestCase {
         tap("Зарегистрироваться")
         tap("Зарегистрироваться")
         // MVP: the account is ready right away (no confirmation email), so registration signs in.
+        XCTAssertTrue(app.buttons["feed.catalog"].waitForExistence(timeout: 5))
+        tap("tab.TabProfile")
         see("Ваш профиль")
         capture("05-registered")
+    }
+
+    func testBlockedUsersList() {
+        submitAndOpenProfile()
+        tap("profile.friend.ilya")
+        tap("Заблокировать")
+        app.alerts.buttons["Заблокировать"].tap()
+        XCTAssertTrue(app.buttons["Разблокировать"].waitForExistence(timeout: 4))
+        tap("Назад")
+        // Blocking keeps the friendship, so the friend stays in the list with a mark.
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Друзья'")).firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Заблокирован'")).firstMatch.waitForExistence(timeout: 4))
+        capture("14-blocked-friend")
+        tap("Назад")
+        tap("profile.menu")
+        tap("profile.blocked")
+        XCTAssertTrue(app.buttons["blocked.user.ilya"].waitForExistence(timeout: 4))
+        capture("13-blocked")
+        tap("blocked.user.ilya")
+        see("Профиль Илья")
+        tap("Назад")
+        tap("blocked.unblock.ilya")
+        see("Вы никого не заблокировали")
     }
 
     func testRecoveryAndFAQ() {

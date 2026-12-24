@@ -103,6 +103,9 @@ struct PostView: View {
                     .buttonStyle(SoftButtonStyle(height: 46)).disabled(comments.loading).accessibilityIdentifier("comments.more")
             } else if !comments.loaded {
                 ProgressView().padding(.top, 12)
+            } else if comments.items.isEmpty {
+                Text("Комментариев пока нет").font(.subheadline).foregroundStyle(ProfileColor.muted)
+                    .frame(maxWidth: .infinity).padding(.vertical, 20).accessibilityIdentifier("comments.empty")
             }
         }
     }
@@ -115,6 +118,8 @@ struct PostView: View {
             ownerID = try? await app.communities.community(id: loaded.communityID).ownerID
             await loadComments(reset: true)
         } catch let error as APIError where error.status == 404 {
+            // Also when the page was already open: the post is gone.
+            post = nil
             missing = true
         } catch {
             if !Task.isCancelled { failed = true }
@@ -156,6 +161,8 @@ struct PostView: View {
             app.dataChanged()
         } catch {
             app.notify(CommunityMessages.text(for: error, fallback: "Не удалось удалить комментарий. Попробуйте позже"), error: true)
+            // Someone else has deleted it already: show the current list and counter.
+            if (error as? APIError)?.status == 404 { await load() }
         }
     }
 
@@ -204,7 +211,7 @@ struct CommentRow: View {
                     .accessibilityLabel("Действия с комментарием").accessibilityIdentifier("comment.menu")
                 }
             }
-            Text(comment.text).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+            Text(Format.linked(comment.text)).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(14)
         .background(ShelfColor.card, in: RoundedRectangle(cornerRadius: 14))

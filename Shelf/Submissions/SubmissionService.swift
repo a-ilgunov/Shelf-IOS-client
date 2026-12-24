@@ -38,6 +38,8 @@ struct NewSubmission {
     var proposedCategoryName: String?
     var description = ""
     var image: UploadFile?
+    /// The same for repeated attempts to send the same form.
+    var idempotencyKey = UUID().uuidString
 }
 
 enum SubmissionDecision {
@@ -120,7 +122,7 @@ final class RemoteSubmissionService: SubmissionService {
         if let name = submission.proposedCategoryName?.trimmed { fields.append(("proposed_category_name", name)) }
         if let description = submission.description.trimmed.nilIfBlank { fields.append(("description", description)) }
         let created: CreatedDTO = try await catalog.send(
-            APIRequest("POST", "catalog/submissions", auth: .required).multipart(fields, file: submission.image).idempotent())
+            APIRequest("POST", "catalog/submissions", auth: .required).multipart(fields, file: submission.image).idempotent(submission.idempotencyKey))
         return CatalogSubmission(id: created.id.value, title: submission.title.trimmed,
                                  description: submission.description.trimmed.nilIfBlank, categoryID: submission.categoryID,
                                  proposedCategoryName: submission.proposedCategoryName?.trimmed,

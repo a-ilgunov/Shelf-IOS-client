@@ -65,7 +65,8 @@ private struct ShelfTabController: UIViewControllerRepresentable {
             controller.tabBarItem = item
             return controller
         }
-        tabs.selectedViewController = tabs.viewControllers?.last
+        // #18383, 1.1: the feed is the main page.
+        tabs.selectedIndex = ShelfTab.allCases.firstIndex(of: .catalog) ?? 0
         let flows = context.coordinator.flows
         context.coordinator.sessionObserver = app.session.$session
             .map(\.?.userID).removeDuplicates().dropFirst()
@@ -100,6 +101,7 @@ enum ShelfPage: Equatable {
     case login, register, recover, changePassword, faq, resend, mailSent, sendError, verified, expired, profile
     case guestProfile(id: String)
     case friends(userID: String, isOwner: Bool)
+    case blockedUsers
     case communities(userID: String, isOwner: Bool)
     case collections(userID: String, isOwner: Bool)
     case catalog
@@ -112,6 +114,7 @@ enum ShelfPage: Equatable {
     case collectionAccess(id: String)
     case addObjects(collectionID: String)
     case search
+    case searchCommunities
     case feed
     case community(id: String)
     case createCommunity
@@ -128,12 +131,13 @@ enum ShelfPage: Equatable {
     var backTitle: String {
         switch self {
         case .catalog: "Каталог"
-        case .search: "Поиск"
+        case .search, .searchCommunities: "Поиск"
         case .object, .rate: "Об объекте"
         case .collection: "К коллекции"
         case .collections: "Коллекции"
         case .profile, .guestProfile: "Профиль"
         case .friends: "Друзья"
+        case .blockedUsers: "Заблокированные"
         case .communities: "Сообщества"
         case .feed: "Лента"
         case .community, .manageCommunity: "К сообществу"
@@ -267,7 +271,8 @@ final class ShelfFlow: NSObject, ObservableObject, UIGestureRecognizerDelegate {
         navigation?.view.endEditing(true)
         guard let navigation else { return }
         if tab == .profile {
-            navigation.setViewControllers([controller(.profile)], animated: true)
+            navigation.setViewControllers([controller(.profile)], animated: false)
+            selectTab(.catalog)
         } else if let index = navigation.viewControllers.firstIndex(where: { pages[ObjectIdentifier($0)]?.isSignIn == true }), index > 0 {
             navigation.popToViewController(navigation.viewControllers[index - 1], animated: true)
         }
@@ -341,6 +346,7 @@ private struct ShelfPageView: View {
             case .mailSent, .sendError, .verified, .expired: MailView(page: page, flow: flow)
             case .profile: ProfilePage(flow: flow)
             case .friends(let id, let isOwner): FriendsView(userID: id, isOwner: isOwner, flow: flow)
+            case .blockedUsers: BlockedUsersView(flow: flow)
             case .collections(let id, let isOwner): CollectionsView(userID: id, isOwner: isOwner, flow: flow)
             case .communities(let id, let isOwner): CommunitiesView(userID: id, isOwner: isOwner, flow: flow)
             case .guestProfile(let id): ProfilePage(userID: id, flow: flow)
@@ -353,6 +359,7 @@ private struct ShelfPageView: View {
             case .collectionAccess(let id): CollectionAccessView(collectionID: id, flow: flow)
             case .addObjects(let id): AddObjectsView(collectionID: id, flow: flow)
             case .search: SearchView(flow: flow)
+            case .searchCommunities: SearchView(flow: flow, communities: true)
             case .feed: FeedView(flow: flow)
             case .community(let id): CommunityView(communityID: id, flow: flow)
             case .createCommunity: CommunityFormView(communityID: nil, flow: flow)

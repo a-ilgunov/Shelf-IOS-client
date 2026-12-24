@@ -55,9 +55,12 @@ final class RemoteProfileService: ProfileService {
 
     func myProfile() async throws -> UserProfile {
         let me: MeDTO = try await users.send(APIRequest("GET", "users/me", auth: .required))
-        let friends = try? await friendPreview(of: "me", total: me.friendsCount)
+        var unavailable: Set<ProfilePart> = []
+        var friends: ProfileSection<ProfileContact>?
+        do { friends = try await friendPreview(of: "me", total: me.friendsCount) } catch { unavailable = [.friends] }
         return UserProfile(id: me.id, name: me.username, avatarURL: me.avatarUrl.flatMap(URL.init(string:)),
-                           bio: me.description ?? "", friends: friends, communities: nil, collections: nil, relationship: .none)
+                           bio: me.description ?? "", friends: friends, communities: nil, collections: nil, relationship: .none,
+                           unavailable: unavailable)
     }
 
     func profile(id: String) async throws -> UserProfile {
@@ -69,13 +72,20 @@ final class RemoteProfileService: ProfileService {
             throw ProfileError.notFound
         }
         let relationship = session.userID == nil ? ProfileRelationship.none : try await relationship(with: id)
+        var unavailable: Set<ProfilePart> = []
         var friends: ProfileSection<ProfileContact>?
         if !dto.isPrivate, let total = dto.friendsCount {
-            friends = try? await friendPreview(of: id, total: total)
+            do {
+                friends = try await friendPreview(of: id, total: total)
+            } catch let error as APIError where error.status == 403 {
+                // Hidden between the two requests.
+            } catch {
+                unavailable = [.friends]
+            }
         }
         return UserProfile(id: dto.id, name: dto.username, avatarURL: dto.avatarUrl.flatMap(URL.init(string:)),
                            bio: dto.description ?? "", isPrivate: dto.isPrivate, friends: friends,
-                           communities: nil, collections: nil, relationship: relationship)
+                           communities: nil, collections: nil, relationship: relationship, unavailable: unavailable)
     }
 
     private func friendPreview(of id: String, total: Int) async throws -> ProfileSection<ProfileContact> {
@@ -127,6 +137,11 @@ final class RemoteProfileService: ProfileService {
             }
             return FriendsPage(contacts: page.items.map(\.contact), nextCursor: page.nextCursor,
                                total: total, incomingCount: incoming)
+        case .blocked:
+            var query = [URLQueryItem(name: "limit", value: "20")]
+            if let cursor { query.append(.init(name: "cursor", value: cursor)) }
+            let page: ListDTO<UserPreviewDTO> = try await users.send(APIRequest("GET", "users/me/blocks", query: query, auth: .required))
+            return FriendsPage(contacts: page.items.map(\.contact), nextCursor: page.nextCursor, total: nil, incomingCount: nil)
         case .incoming, .outgoing:
             // Pending requests are few; reading them whole gives exact counters for the tabs.
             let items = try await allRequests(list)

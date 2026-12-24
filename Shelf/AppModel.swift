@@ -106,14 +106,50 @@ final class AppModel: ObservableObject {
         let profile: UserProfile
         if let id { profile = try await profiles.profile(id: id) } else { profile = try await profiles.myProfile() }
         guard !profile.isPrivate else { return profile }
-        async let joined = try? communities.userCommunities(userID: profile.id, cursor: nil, limit: 2)
-        let page = try? await collections.collections(ownerID: profile.id, cursor: nil, limit: 2)
-        let groups = await joined
+        async let joined = communitySection(of: profile.id)
+        async let owned = collectionSection(of: profile.id)
+        var unavailable = profile.unavailable
+        var groups: ProfileSection<Community>?
+        var shelves: ProfileSection<ProfileCollection>?
+        do { groups = try await joined } catch { unavailable.insert(.communities) }
+        do { shelves = try await owned } catch { unavailable.insert(.collections) }
         return UserProfile(id: profile.id, name: profile.name, avatarURL: profile.avatarURL, bio: profile.bio,
-                           isPrivate: profile.isPrivate, friends: profile.friends,
-                           communities: groups.map { ProfileSection(total: $0.nextCursor == nil ? $0.items.count : nil, preview: $0.items) },
-                           collections: page.map { ProfileSection<ProfileCollection>(total: $0.total ?? $0.items.count, preview: $0.items) },
-                           relationship: profile.relationship)
+                           isPrivate: profile.isPrivate, friends: profile.friends, communities: groups, collections: shelves,
+                           relationship: profile.relationship, unavailable: unavailable)
+    }
+
+    /// Neither service sends a total, so the lists are read to the end to count them; a very long list has no number.
+    private func communitySection(of id: String) async throws -> ProfileSection<Community>? {
+        var items: [Community] = []
+        var cursor: String?
+        do {
+            for _ in 0..<10 {
+                let page = try await communities.userCommunities(userID: id, cursor: cursor, limit: 20)
+                items += page.items
+                cursor = page.nextCursor
+                if cursor == nil { break }
+            }
+        } catch let error as APIError where error.status == 403 {
+            return nil
+        }
+        return ProfileSection(total: cursor == nil ? items.count : nil, preview: Array(items.prefix(2)))
+    }
+
+    private func collectionSection(of id: String) async throws -> ProfileSection<ProfileCollection>? {
+        var items: [ProfileCollection] = []
+        var cursor: String?
+        do {
+            for _ in 0..<5 {
+                let page = try await collections.collections(ownerID: id, cursor: cursor, limit: 100)
+                items += page.items
+                cursor = page.nextCursor
+                if let total = page.total { return ProfileSection(total: total, preview: Array(items.prefix(2))) }
+                if cursor == nil { break }
+            }
+        } catch let error as APIError where error.status == 403 {
+            return nil
+        }
+        return ProfileSection(total: cursor == nil ? items.count : nil, preview: Array(items.prefix(2)))
     }
 
     private static func makeCollectionStub(mocks: Bool, catalog: CatalogService, profiles: ProfileService) -> CollectionBackendStub {

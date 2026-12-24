@@ -34,11 +34,13 @@ final class MockProfileService: ProfileService {
                              .init(id: "user06", name: "user06")]
     private var contacts: [ProfileContact] { Self.initialFriends + incoming + outgoing + strangers }
     private var relationships: [String: ProfileRelationship] = [:]
+    /// Friends blocked by the owner: the friendship stays, as in User Service.
+    private var blockedFriends: Set<String> = []
 
     init(session: SessionStore) { self.session = session }
 
     private func friends(of id: String) -> [ProfileContact] {
-        if id == owner.id { return contacts.filter { relationship(for: $0.id) == .friends } }
+        if id == owner.id { return contacts.filter { relationship(for: $0.id) == .friends || blockedFriends.contains($0.id) } }
         var list: [ProfileContact] = []
         if Self.initialFriends.contains(where: { $0.id == id }) {
             list = Self.initialFriends.filter { $0.id != id }
@@ -61,6 +63,9 @@ final class MockProfileService: ProfileService {
         case .outgoing:
             showRequests = true
             members = contacts.filter { relationship(for: $0.id) == .requested }
+        case .blocked:
+            showRequests = false
+            members = contacts.filter { relationship(for: $0.id) == .blocked }
         }
         let (page, next) = Self.slice(members, cursor: cursor, limit: showRequests ? 9 : 20)
         return FriendsPage(contacts: page, nextCursor: next, total: showRequests ? members.count : nil,
@@ -92,7 +97,14 @@ final class MockProfileService: ProfileService {
     func perform(_ action: ProfileAction, for id: String) async throws -> UserProfile {
         var profile = try await profile(id: id)
         switch (action, profile.relationship) {
-        case (.block, _): profile.relationship = .blocked
+        case (.block, _):
+            if profile.relationship == .friends { blockedFriends.insert(id) }
+            profile.relationship = .blocked
+        case (.unblock, .blocked) where blockedFriends.contains(id):
+            blockedFriends.remove(id)
+            profile.relationship = .friends
+        case (.removeFriend, .blocked) where blockedFriends.contains(id):
+            blockedFriends.remove(id)
         case (.acceptRequest, .incoming): profile.relationship = .friends
         case (.unblock, .blocked), (.cancelRequest, .requested), (.declineRequest, .incoming), (.removeFriend, .friends):
             profile.relationship = .none

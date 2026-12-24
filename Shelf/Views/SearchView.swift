@@ -25,6 +25,11 @@ struct SearchView: View {
 
     private var search: String { query.trimmed }
 
+    init(flow: ShelfFlow, communities: Bool = false) {
+        self.flow = flow
+        _category = State(initialValue: communities ? .communities : .users)
+    }
+
     var body: some View {
         PageColumn {
             ScreenHeader(title: "Поиск")
